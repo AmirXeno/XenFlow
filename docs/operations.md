@@ -2,7 +2,7 @@
 
 ## First use
 
-1. Verify the SHA-256 manifest in the local package. Use `Get-FileHash -Algorithm SHA256 -LiteralPath '.\notchflow-personal.exe'`. Hashes identify the files built here. This local candidate has no publisher signature.
+1. Download the installer or portable ZIP and `SHA256SUMS.txt` from the [same release](https://github.com/AmirXeno/XenFlow/releases). Run `Get-FileHash -Algorithm SHA256 -LiteralPath '.\XenFlow_1.4.2_x64-setup.exe'` with your downloaded filename and compare the result to its line in the manifest before opening it. The builds are unsigned.
 2. Run the standalone executable for a trial or use the x64 NSIS installer for normal per-user shortcuts. Choose one copy at a time. Neither requires running the app as administrator. The installer uses Tauri's WebView2 download bootstrapper. When WebView2 is missing, provide network access or install a trusted Microsoft Evergreen runtime first.
 3. Look for the right-edge grip and the **XenFlow** tray tooltip. If the two editions overlap, use the XenFlow tray menu to open Studio and select another edge in Design. Show / Hide Notch and Reset Position are recovery controls. Fullscreen Hide applies to the target display.
 4. To retain an upstream profile, export its JSON in the original app. In XenFlow, paste it into System, choose Import, review the profile name, edge and widgets, then confirm. Apply the new profile separately. Imports accept schema 1 up to 128 KB. They create new layout and profile IDs. Startup registration and firewall state are outside the profile. A full database transfer from upstream is unsupported.
@@ -37,3 +37,12 @@ The unsigned, current-user candidate is intentionally in standard mode. Its moni
 A future managed build requires a trusted signing identity, protected x64 Program Files installation, peer review and a signed installer. Build and verify the signed helper first. Only the packaging pipeline may supply that exact approved binary through `NOTCHFLOW_SIGNED_MONITOR` at UI compile time. Sign the UI as well. The runtime compares the helper with embedded bytes and checks Authenticode on both fixed paths. The current installer does not provision this protected layout. No signed helper package has been qualified.
 
 The supported request is an explicit, confirmed start in Studio. The local pipe rejects remote clients, checks expected process IDs and session and uses a versioned heartbeat. The helper owns one Kernel-Network ETW trace, emits bounded PID byte deltas in memory, and accepts no process, firewall, filesystem or arbitrary provider commands. Capture stops after missing heartbeats for three seconds or after one hour. Reopening after expiry needs fresh consent. A crash can leave an ETW session. An administrator can inspect `logman query -ets` in a test environment and verify ownership of `NotchFlowPersonalNetTrace` before cleanup. Never stop an unrelated session. Test denied UAC, startup failure, peer substitution, malformed messages, trace loss, orphan cleanup and signed upgrade before distributing such a build.
+
+## Publishing a release
+
+1. Update the version in the npm, Tauri and both Cargo manifests and lockfiles. Update both READMEs and run the checks in the English README. Merge into `main`.
+2. From **Actions → Release XenFlow → Run workflow**, select `main`. Alternatively push a matching stable tag such as `v1.4.2` at the tip of main. Use one trigger per release. The manual path creates the tag at publication.
+3. Check both jobs. Windows tests and builds using read access. The Linux publisher checks the commit and SHA-256 manifest, then publishes the installer, portable ZIP and checksums. Only the publisher receives write access. Verify the release tag and downloads before announcing it.
+4. For a transient failure, rerun the failed job after checking for a partial draft. If a tag exists, keep its commit intact. For a faulty published build, mark the prior working release as latest and ship the fix under a higher version. Never replace published binaries in place.
+
+For a local packaging check, run `./scripts/package-release.ps1` in PowerShell after the x64 NSIS build. Move any earlier assets out of `local-release/assets` first. The portable ZIP contains the app, documentation and notices. No helper is packaged.

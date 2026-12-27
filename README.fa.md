@@ -1,8 +1,8 @@
 # XenFlow ۱٫۴٫۲
 
-نسخهٔ محلی ویندوز ۶۴ بیتی بر پایهٔ [NotchFlow 1.3.0](https://github.com/Prot0nX/NotchFlow/tree/b634d1d0e3e55c545fa13960f166f171b1570592) ساخته شده است. پایگاه داده و تنظیمات این نسخه از برنامهٔ اصلی جدا هستند. برای کار عادی نیازی به دسترسی مدیر نیست. در این نسخهٔ بدون امضا، پایش پهنای باند هر برنامه غیرفعال است.
+نسخهٔ ویندوز ۶۴ بیتی بر پایهٔ [NotchFlow 1.3.0](https://github.com/Prot0nX/NotchFlow/tree/b634d1d0e3e55c545fa13960f166f171b1570592) ساخته شده است. پایگاه داده و تنظیمات این نسخه از برنامهٔ اصلی جدا هستند. برای کار عادی نیازی به دسترسی مدیر نیست. در این نسخهٔ بدون امضا، پایش پهنای باند هر برنامه غیرفعال است.
 
-[English](README.md) · [گزارش آزمون](docs/verification.md) · [نصب و بازیابی](docs/operations.md)
+[دریافت آخرین نسخهٔ ویندوز](https://github.com/AmirXeno/XenFlow/releases/latest) · [English](README.md) · [گزارش آزمون](docs/verification.md) · [نصب و بازیابی](docs/operations.md)
 
 ## کار با برنامه
 

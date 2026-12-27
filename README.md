@@ -1,8 +1,14 @@
 # XenFlow 1.4.2
 
-A Windows hardware monitor based on [Prot0nX/NotchFlow 1.3.0](https://github.com/Prot0nX/NotchFlow/tree/b634d1d0e3e55c545fa13960f166f171b1570592). This local x64 candidate has its own identity and data directory. Standard mode works without administrator access. The optional privileged monitor is disabled in this unsigned package.
+A Windows hardware monitor based on [Prot0nX/NotchFlow 1.3.0](https://github.com/Prot0nX/NotchFlow/tree/b634d1d0e3e55c545fa13960f166f171b1570592). This Windows x64 build has its own identity and data directory. Standard mode works without administrator access. The optional privileged monitor is disabled in this unsigned package.
 
 [فارسی](README.fa.md) · [Verification](docs/verification.md) · [Install, migrate and recover](docs/operations.md) · [Source conventions](AGENTS.md)
+
+## Download
+
+[Latest Windows release](https://github.com/AmirXeno/XenFlow/releases/latest) · [Release workflow](.github/workflows/release.yml)
+
+Choose the x64 installer for shortcuts or extract the portable ZIP and run `notchflow-personal.exe`. Check the downloaded file against `SHA256SUMS.txt`. Both packages are unsigned. See the [runbook](docs/operations.md#publishing-a-release) for release and recovery steps.
 
 ## Studio
 
