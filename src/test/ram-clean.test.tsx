@@ -116,11 +116,55 @@ describe('RAM clean interaction & feedback', () => {
       expect(container.querySelector('.nf-cores i')).toHaveStyle({ height: '0%' });
       fireEvent.click(screen.getByText('RAM'));
       expect(screen.getByTestId('inspect-ram')).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Clean RAM' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Clean RAM' })).toBeInTheDocument();
       fireEvent.click(screen.getByText('RAM'));
       expect(screen.queryByTestId('inspect-ram')).toBeNull();
     },
   );
+  it('keeps quick cleanup separate from RAM details, including cancel and cooldown', async () => {
+    const invoke = vi.fn().mockResolvedValue({ freed_bytes: 1048576, trimmed_processes: 3 });
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+    try {
+      render(<I18nProvider language="en"><ExpandedDashboard settings={DEFAULT_SETTINGS}
+        snapshot={makeSnapshot()} error={null} onToggleKeepOpen={vi.fn()} onOpenStudio={vi.fn()}
+        onCollapse={vi.fn()} onRetry={vi.fn()} onEnableDemo={vi.fn()} /></I18nProvider>);
+      const trigger = screen.getByTestId('ram-clean-trigger');
+      fireEvent.click(trigger);
+      expect(screen.queryByTestId('inspect-ram')).toBeNull();
+      fireEvent.click(screen.getByText('Cancel'));
+      expect(invoke).not.toHaveBeenCalled();
+      fireEvent.click(trigger);
+      fireEvent.click(screen.getByText('Confirm cleanup'));
+      expect(invoke.mock.calls[0].slice(0, 2)).toEqual(['clean_ram', { confirmed: true, demo: true }]);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      await screen.findByText(/3 processes/);
+      expect(trigger).toBeDisabled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('validates exclusions and exposes protection and automatic cleanup in RAM Inspect', () => {
+    const patch = vi.fn();
+    render(<I18nProvider language="en"><InspectPage settings={{ ...DEFAULT_SETTINGS, ram_exclusions: ['game.exe'] }}
+      snapshot={makeSnapshot()} metric="ram" select={vi.fn()} configure={vi.fn()} patch={patch} /></I18nProvider>);
+    fireEvent.click(screen.getByText('Cleanup options'));
+    const input = screen.getByLabelText('Excluded apps');
+    const add = screen.getByText('Add');
+    for (const value of ['Game.EXE', '../bad.exe', 'foo*']) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.click(add);
+      expect(patch).not.toHaveBeenCalled();
+    }
+    fireEvent.change(input, { target: { value: ' Edit.EXE ' } });
+    fireEvent.click(add);
+    expect(patch).toHaveBeenCalledWith({ ram_exclusions: ['game.exe','edit.exe'] });
+    fireEvent.click(screen.getByLabelText('Remove game.exe'));
+    expect(patch).toHaveBeenCalledWith({ ram_exclusions: [] });
+    fireEvent.click(screen.getByLabelText('Skip the foreground process'));
+    expect(patch).toHaveBeenCalledWith({ ram_skip_foreground: false });
+    fireEvent.click(screen.getByLabelText(/Enable Automatic RAM Cleanup/i));
+    expect(patch).toHaveBeenCalledWith({ ram_auto_clean_enabled: true });
+  });
+
   it('requires explicit confirmation before Studio cleanup', async () => {
     const invoke = vi.fn().mockResolvedValue({ freed_bytes: 1048576 });
     vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
@@ -176,7 +220,7 @@ describe('RAM clean interaction & feedback', () => {
     fireEvent.change(enabledSlider, { target: { value: '90' } });
     expect(onPatch).toHaveBeenCalledWith({ ram_auto_clean_threshold_pct: 90 });
 
-    fireEvent.click(screen.getByRole('button', { name: '300s' }));
+    fireEvent.click(screen.getByRole('button', { name: '5 min' }));
     expect(onPatch).toHaveBeenCalledWith({ ram_auto_clean_cooldown_secs: 300 });
   });
 });

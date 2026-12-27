@@ -186,9 +186,11 @@ pub fn spawn_engine(
                     let cleaner_arc = Arc::clone(&ram_cleaner);
                     let app_handle = app.clone();
                     let threshold = cfg.ram_auto_clean_threshold_pct;
+                    let skip_foreground = cfg.ram_skip_foreground;
+                    let exclusions = cfg.ram_exclusions.clone();
                     tokio::spawn(async move {
-                        let join_res = tokio::task::spawn_blocking(|| {
-                            execute_ram_clean(RamCleanTrigger::Auto)
+                        let join_res = tokio::task::spawn_blocking(move || {
+                            execute_ram_clean(RamCleanTrigger::Auto, skip_foreground, &exclusions)
                         })
                         .await;
                         match join_res {

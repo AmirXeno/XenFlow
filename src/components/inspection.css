@@ -423,3 +423,107 @@
   background: #193644;
   color: #98e6ff;
 }
+
+/* The brush is a sibling of the disclosure button, with its own hit target. */
+.nf-ram { position: relative; }
+.nf-ram .nf-title b { margin-inline-end: 33px; }
+.ram-brush, .ram-question button, .ram-feedback button, .ram-tags button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 10px;
+}
+.ram-brush, .ram-question .ram-yes {
+  color: var(--ram-ink, var(--tone));
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+}
+.light :is(.nf-ram, .ram-controls) { --ram-ink: color-mix(in srgb, var(--tone) 48%, #121928); }
+.ram-quick .ram-brush {
+  position: absolute;
+  inset-block-start: 7px;
+  inset-inline-end: 31px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+@media (max-width: 325px) { .ram-quick .ram-brush { inset-inline-end: 27px; } }
+.ram-brush:hover, .ram-brush[aria-expanded=true], .ram-question button:hover {
+  background: color-mix(in srgb, var(--tone) 26%, transparent);
+}
+.ram-brush:disabled { opacity: .55; cursor: default; }
+.ram-question, .ram-feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.ram-question > div { margin-inline-start: auto; display: flex; gap: 4px; }
+.ram-quick :is(.ram-question, .ram-feedback) {
+  padding: 9px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--tone) 18%, transparent);
+}
+.ram-controls {
+  background: color-mix(in srgb, var(--tone) 5%, var(--ws-card));
+  border: 1px solid color-mix(in srgb, var(--tone) 20%, var(--ws-border));
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin-block: 14px;
+  container-type: inline-size;
+}
+.ram-layout, .ram-tags, .ram-rules form div, .ram-controls summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ram-layout { justify-content: space-between; }
+.ram-layout strong { font-weight: 600; }
+.ram-layout p { margin-top: 3px; }
+.ram-manual { display: contents; }
+.ram-manual .ram-brush { min-height: 34px; padding-inline: 14px; }
+.ram-manual :is(.ram-feedback,.ram-question) { width: 100%; padding-block: 5px; }
+.ram-controls summary {
+  border-top: 1px solid var(--ws-border);
+  padding-top: 11px;
+  margin-top: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ram-controls summary bdi { color: var(--ws-text-secondary); font-weight: 400; }
+.ram-controls summary::after {
+  direction: ltr;
+  content: '';
+  border-inline-end: 1.5px solid;
+  border-bottom: 1.5px solid;
+  width: 7px;
+  height: 7px;
+  margin-inline-start: auto;
+  transform: rotate(45deg);
+}
+.ram-controls [open] summary::after { transform: rotate(225deg); }
+.ram-options { display: grid; gap: 14px; margin-top: 14px; }
+@container (min-width: 670px) { .ram-options { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); } }
+.ram-rules { display: grid; align-content: start; gap: 10px; min-width: 0; font-size: 12px; }
+.ram-rules form div { margin-top: 6px; }
+.ram-rules input {
+  flex: 1;
+  min-width: 90px;
+  border: 1px solid var(--ws-border);
+  border-radius: 8px;
+  background: var(--ws-control-bg);
+  padding: 7px 10px;
+}
+.ram-tags:empty { display: none; }
+.ram-tags button { max-width: 100%; background: var(--ws-control-bg); }
+.ram-tags bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ram-tags svg { flex: none; }
+.ram-rules [role=alert] { color: var(--ws-text-secondary); }

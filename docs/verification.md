@@ -6,6 +6,10 @@ For the native launch check, first quit any existing XenFlow instance. Launch `s
 
 For screenshots, run `npm run build`, then `node scripts/preview.cjs` with Playwright and its Chromium runtime available. `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` can point at existing installations. The fixture serves the built local files by intercepting browser requests. It does not load personal settings or read running processes. See the [compact](screens/compact-en.png), [expanded](screens/notch-en.png), [Studio](screens/studio-en.png) and [Persian Inspect](screens/network-fa.png) screenshots.
 
+## RAM cleaner checks
+
+The expanded widget and Studio fixtures use a mocked Tauri command. The Windows unit test for `trim_pid` opens a disposable child with a private input pipe and trims only that child. It never enumerates the desktop. An end-to-end live trim across running applications is reserved for an isolated test profile. The native smoke check uses an in-memory database.
+
 ## Remaining qualification
 
 - **Resource budget remains unverified.** A three-second read-only smoke check of the benchmark script is not a comparative benchmark. Use release binaries one at a time with identical settings, polling cadence, network traffic, displays and workloads. Warm up for 60 seconds and collect three five-minute runs per state. Run `.\scripts\Measure-XenFlow.ps1 -Edition xenflow -State compact`. Set the visual state manually. The label does not manipulate the app. Compare median run-average CPU and median private MiB across the process tree. Proposed idle limits are +0.2 CPU percentage points and +10% memory. Inspect process churn and rerun noisy samples. Very short-lived children may escape one-second observations.

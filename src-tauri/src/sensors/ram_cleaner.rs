@@ -22,6 +22,9 @@ const PROTECTED_PROCESS_NAMES: &[&str] = &[
     "dwm.exe",
     "winlogon.exe",
     "fontdrvhost.exe",
+    "svchost.exe",
+    "xenflow.exe",
+    "xenflow-monitor.exe",
 ];
 
 // ===== TYPES / ENUMS / INTERFACES =====
@@ -69,7 +72,7 @@ impl RamCleanerState {
 
         match trigger {
             RamCleanTrigger::Manual => {
-                if let Some(last) = self.last_manual_clean {
+                if let Some(last) = self.last_manual_clean.max(self.last_auto_clean) {
                     let elapsed = now.saturating_duration_since(last).as_secs();
                     if elapsed < MANUAL_COOLDOWN_SECS {
                         let remaining = MANUAL_COOLDOWN_SECS - elapsed;
@@ -89,7 +92,7 @@ impl RamCleanerState {
                 }
                 if let Some(last_manual) = self.last_manual_clean {
                     let elapsed = now.saturating_duration_since(last_manual).as_secs();
-                    if elapsed < MANUAL_COOLDOWN_SECS {
+                    if elapsed < effective_cooldown {
                         return Err("Manual clean ran recently".into());
                     }
                 }
@@ -122,6 +125,12 @@ pub fn is_protected_process(pid: u32, current_pid: u32, exe_name: &str) -> bool 
     PROTECTED_PROCESS_NAMES.iter().any(|p| *p == lower)
 }
 
+fn skip_trim(pid: u32, current: u32, foreground: u32, name: &str, exclusions: &[String]) -> bool {
+    pid == foreground
+        || is_protected_process(pid, current, name)
+        || (!exclusions.is_empty() && exclusions.contains(&name.to_lowercase()))
+}
+
 pub fn compute_freed_bytes(before_used: u64, after_used: u64) -> u64 {
     before_used.saturating_sub(after_used)
 }
@@ -146,23 +155,27 @@ pub fn clean_ram_demo(trigger: RamCleanTrigger) -> RamCleanResult {
 }
 
 #[cfg(windows)]
-pub fn execute_ram_clean(trigger: RamCleanTrigger) -> RamCleanResult {
+pub fn execute_ram_clean(
+    trigger: RamCleanTrigger,
+    skip_foreground: bool,
+    exclusions: &[String],
+) -> RamCleanResult {
     use std::time::Duration;
 
     let start = Instant::now();
     let before_used_bytes = win32::read_used_memory_bytes();
-    let trimmed_processes = win32::trim_user_working_sets();
+    let trimmed_processes = win32::trim_user_working_sets(skip_foreground, exclusions);
     let elevated = win32::is_process_elevated();
-    let standby_purged = if elevated {
-        win32::purge_standby_and_modified_lists()
-    } else {
-        false
-    };
+    let standby_purged = false;
 
     // Allow Windows memory manager a brief window to reflect reclaimed pages.
     std::thread::sleep(Duration::from_millis(POST_CLEAN_SETTLE_MS));
     let after_used_bytes = win32::read_used_memory_bytes();
-    let freed_bytes = compute_freed_bytes(before_used_bytes, after_used_bytes);
+    let freed_bytes = if after_used_bytes == 0 {
+        0
+    } else {
+        compute_freed_bytes(before_used_bytes, after_used_bytes)
+    };
 
     RamCleanResult {
         before_used_bytes,
@@ -178,7 +191,11 @@ pub fn execute_ram_clean(trigger: RamCleanTrigger) -> RamCleanResult {
 }
 
 #[cfg(not(windows))]
-pub fn execute_ram_clean(trigger: RamCleanTrigger) -> RamCleanResult {
+pub fn execute_ram_clean(
+    trigger: RamCleanTrigger,
+    _skip_foreground: bool,
+    _exclusions: &[String],
+) -> RamCleanResult {
     let start = Instant::now();
     RamCleanResult {
         before_used_bytes: 0,
@@ -195,15 +212,12 @@ pub fn execute_ram_clean(trigger: RamCleanTrigger) -> RamCleanResult {
 
 #[cfg(windows)]
 mod win32 {
-    use super::is_protected_process;
+    use super::skip_trim;
     use std::ffi::c_void;
     use std::mem::size_of;
-    use windows::core::w;
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_SUCCESS, HANDLE};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{
-        AdjustTokenPrivileges, GetTokenInformation, LookupPrivilegeValueW, TokenElevation,
-        LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_ELEVATION,
-        TOKEN_PRIVILEGES, TOKEN_QUERY,
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
     };
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -215,13 +229,7 @@ mod win32 {
         GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
         PROCESS_SET_QUOTA,
     };
-
-    const SYSTEM_MEMORY_LIST_INFORMATION: i32 = 0x50;
-    const MEMORY_FLUSH_MODIFIED_LIST: i32 = 3;
-    const MEMORY_PURGE_LOW_PRIORITY_STANDBY_LIST: i32 = 5;
-
-    type NtSetSystemInformationFn =
-        unsafe extern "system" fn(system_information_class: i32, info: *const c_void, len: u32) -> i32;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
     /// RAII wrapper ensuring every Win32 HANDLE is closed on all exit paths.
     struct OwnedHandle(HANDLE);
@@ -258,7 +266,16 @@ mod win32 {
         String::from_utf16_lossy(&buf[..len])
     }
 
-    pub fn trim_user_working_sets() -> u32 {
+    pub fn trim_user_working_sets(skip_foreground: bool, exclusions: &[String]) -> u32 {
+        let mut foreground = 0;
+        if skip_foreground {
+            unsafe {
+                let hwnd = GetForegroundWindow();
+                if !hwnd.is_invalid() {
+                    GetWindowThreadProcessId(hwnd, Some(&mut foreground));
+                }
+            }
+        }
         let current_pid = std::process::id();
         let Ok(snap_raw) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
             return 0;
@@ -279,14 +296,8 @@ mod win32 {
             let pid = entry.th32ProcessID;
             let exe_name = utf16_null_terminated_to_string(&entry.szExeFile);
 
-            if !is_protected_process(pid, current_pid, &exe_name) {
-                let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA;
-                if let Ok(proc_raw) = unsafe { OpenProcess(access, false, pid) } {
-                    let proc_handle = OwnedHandle(proc_raw);
-                    if unsafe { EmptyWorkingSet(proc_handle.raw()) }.is_ok() {
-                        trimmed = trimmed.saturating_add(1);
-                    }
-                }
+            if !skip_trim(pid, current_pid, foreground, &exe_name, exclusions) && trim_pid(pid) {
+                trimmed = trimmed.saturating_add(1);
             }
 
             if unsafe { Process32NextW(snapshot.raw(), &mut entry) }.is_err() {
@@ -295,6 +306,34 @@ mod win32 {
         }
 
         trimmed
+    }
+
+    fn trim_pid(pid: u32) -> bool {
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA;
+        let Ok(raw) = (unsafe { OpenProcess(access, false, pid) }) else {
+            return false;
+        };
+        let handle = OwnedHandle(raw);
+        unsafe { EmptyWorkingSet(handle.raw()) }.is_ok()
+    }
+
+    #[test]
+    fn trims_only_a_disposable_child_in_this_test() {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        // Hold the child open with a pipe. Never enumerate desktop processes in tests.
+        let mut child = Command::new("cmd.exe")
+            .args(["/D", "/Q"])
+            .creation_flags(0x08000000)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let ok = trim_pid(child.id());
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert!(ok);
     }
 
     pub fn is_process_elevated() -> bool {
@@ -317,78 +356,6 @@ mod win32 {
         };
         ok.is_ok() && elevation.TokenIsElevated != 0
     }
-
-    fn enable_profile_single_process_privilege() -> bool {
-        let mut token_raw = HANDLE::default();
-        let access = TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY;
-        if unsafe { OpenProcessToken(GetCurrentProcess(), access, &mut token_raw) }.is_err() {
-            return false;
-        }
-        let token = OwnedHandle(token_raw);
-
-        let mut luid = windows::Win32::Foundation::LUID::default();
-        if unsafe {
-            LookupPrivilegeValueW(None, w!("SeProfileSingleProcessPrivilege"), &mut luid)
-        }
-        .is_err()
-        {
-            return false;
-        }
-
-        let tp = TOKEN_PRIVILEGES {
-            PrivilegeCount: 1,
-            Privileges: [LUID_AND_ATTRIBUTES {
-                Luid: luid,
-                Attributes: SE_PRIVILEGE_ENABLED,
-            }],
-        };
-
-        let adjusted = unsafe {
-            AdjustTokenPrivileges(token.raw(), false, Some(&tp), 0, None, None)
-        };
-        if adjusted.is_err() {
-            return false;
-        }
-
-        // AdjustTokenPrivileges can return Ok while setting ERROR_NOT_ALL_ASSIGNED.
-        unsafe { GetLastError() == ERROR_SUCCESS }
-    }
-
-    pub fn purge_standby_and_modified_lists() -> bool {
-        if !enable_profile_single_process_privilege() {
-            return false;
-        }
-
-        let Ok(ntdll) = (unsafe { libloading::Library::new("ntdll.dll") }) else {
-            return false;
-        };
-
-        let Ok(symbol) =
-            (unsafe { ntdll.get::<NtSetSystemInformationFn>(b"NtSetSystemInformation\0") })
-        else {
-            return false;
-        };
-        let nt_set_system_information = *symbol;
-
-        let mut purged_any = false;
-        for cmd in [
-            MEMORY_FLUSH_MODIFIED_LIST,
-            MEMORY_PURGE_LOW_PRIORITY_STANDBY_LIST,
-        ] {
-            let status = unsafe {
-                nt_set_system_information(
-                    SYSTEM_MEMORY_LIST_INFORMATION,
-                    &cmd as *const i32 as *const c_void,
-                    size_of::<i32>() as u32,
-                )
-            };
-            if status >= 0 {
-                purged_any = true;
-            }
-        }
-
-        purged_any
-    }
 }
 
 // ===== TESTS =====
@@ -396,6 +363,14 @@ mod win32 {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn honors_exclusions_and_foreground() {
+        let excluded = vec!["game.exe".to_string()];
+        assert!(skip_trim(72, 10, 72, "app.exe", &excluded));
+        assert!(skip_trim(80, 10, 72, "Game.EXE", &excluded));
+        assert!(!skip_trim(80, 10, 72, "othergame.exe", &excluded));
+    }
 
     #[test]
     fn protected_processes_and_self_are_skipped() {
@@ -461,15 +436,18 @@ mod tests {
             .is_err());
         assert!(state
             .try_begin(RamCleanTrigger::Auto, t0 + Duration::from_secs(6), 10)
+            .is_err());
+        assert!(state
+            .try_begin(RamCleanTrigger::Auto, t0 + Duration::from_secs(30), 10)
             .is_ok());
-        state.finish(RamCleanTrigger::Auto, t0 + Duration::from_secs(6));
+        state.finish(RamCleanTrigger::Auto, t0 + Duration::from_secs(30));
 
         // Auto cooldown is clamped internally to at least 30s even if caller passes 10s.
         assert!(state
-            .try_begin(RamCleanTrigger::Auto, t0 + Duration::from_secs(20), 10)
+            .try_begin(RamCleanTrigger::Auto, t0 + Duration::from_secs(50), 10)
             .is_err());
         assert!(state
-            .try_begin(RamCleanTrigger::Auto, t0 + Duration::from_secs(36), 10)
+            .try_begin(RamCleanTrigger::Auto, t0 + Duration::from_secs(60), 10)
             .is_ok());
     }
 

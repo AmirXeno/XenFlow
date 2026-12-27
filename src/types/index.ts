@@ -503,6 +503,8 @@ export interface AppSettings {
   history_enabled: boolean;
   history_retention_hours: number;
   ram_auto_clean_enabled: boolean;
+  ram_skip_foreground: boolean;
+  ram_exclusions: string[];
   ram_auto_clean_threshold_pct: number;
   ram_auto_clean_cooldown_secs: number;
   persist_network_blocks: boolean;
@@ -575,6 +577,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   history_enabled: true,
   history_retention_hours: 24,
   ram_auto_clean_enabled: false,
+  ram_skip_foreground: true,
+  ram_exclusions: [],
   ram_auto_clean_threshold_pct: 85,
   ram_auto_clean_cooldown_secs: 120,
   persist_network_blocks: false,

@@ -1,3 +1,4 @@
+import { RamCleaner } from '../components/RamCleaner';
 import { useState, type ReactNode } from 'react';
 import { Inspection, Trace } from '../components/Inspection';
 import { disk, latency, network, type Metric } from '../lib/telemetry';
@@ -188,7 +189,7 @@ export function ExpandedDashboard({
     tone: string,
     content: ReactNode,
   ) => (
-    <section className="nf-panel" style={{ '--tone': tone } as React.CSSProperties}>
+    <section className={m === 'ram' ? 'nf-panel nf-ram' : 'nf-panel'} style={{ '--tone': tone } as React.CSSProperties}>
       <button
         type="button"
         aria-expanded={selected === m}
@@ -205,6 +206,7 @@ export function ExpandedDashboard({
         </span>
         {content}
       </button>
+      {m === 'ram' && <RamCleaner key={String(snapshot.demo_mode)} compact demo={snapshot.demo_mode} />}
       {selected === m && m !== 'storage' && m !== 'power' && (
         <Inspection metric={m} snapshot={snapshot} settings={settings} />
       )}

@@ -565,14 +565,32 @@ pub async fn trigger_test_alert(
     Ok(event)
 }
 
+fn validate_ram_request(label: &str, confirmed: bool, demo: bool, current_demo: bool) -> Result<(), String> {
+    if !matches!(label, "studio" | "notch") || !confirmed || demo != current_demo {
+        return Err("Reopen the RAM cleaner and confirm the current mode".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn ram_cleanup_requires_a_known_window_confirmation_and_matching_mode() {
+    assert!(validate_ram_request("notch", true, false, false).is_ok());
+    assert!(validate_ram_request("studio", true, true, true).is_ok());
+    assert!(validate_ram_request("notch", false, false, false).is_err());
+    assert!(validate_ram_request("notch", true, true, false).is_err());
+    assert!(validate_ram_request("other", true, false, false).is_err());
+}
+
 #[tauri::command]
 pub async fn clean_ram(
+    confirmed: bool,
+    demo: bool,
     window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<RamCleanResult, String> {
-    require_studio(window.label())?;
     let cfg = get_settings_snapshot(&state);
+    validate_ram_request(window.label(), confirmed, demo, cfg.demo_mode)?;
     {
         let mut cleaner = state.ram_cleaner.lock().unwrap_or_else(|e| e.into_inner());
         cleaner.try_begin(
@@ -588,7 +606,7 @@ pub async fn clean_ram(
         if demo_mode {
             clean_ram_demo(RamCleanTrigger::Manual)
         } else {
-            execute_ram_clean(RamCleanTrigger::Manual)
+            execute_ram_clean(RamCleanTrigger::Manual, cfg.ram_skip_foreground, &cfg.ram_exclusions)
         }
     })
     .await;

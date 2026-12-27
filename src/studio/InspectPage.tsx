@@ -1,57 +1,11 @@
-import { useState, type CSSProperties } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import type { CSSProperties } from 'react';
+import { RamControls } from './RamControls';
 import { Cpu, MemoryStick, Monitor, Cable, HardDrive, BatteryCharging } from 'lucide-react';
-import type { AppSettings, HardwareSnapshot, RamCleanResult } from '../types';
+import type { AppSettings, HardwareSnapshot } from '../types';
 import { useI18n } from '../i18n';
 import { disk, network, latency, metrics, type Metric } from '../lib/telemetry';
-import { formatNetworkSpeed, formatPercent, formatBytes, isTauriRuntime } from '../lib/format';
+import { formatNetworkSpeed, formatPercent, formatBytes } from '../lib/format';
 import { Trace, Inspection } from '../components/Inspection';
-
-function MemoryAction({ fa }: { fa: boolean }) {
-  const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  async function clean() {
-    setConfirm(false);
-    setBusy(true);
-    try {
-      const result = await invoke<RamCleanResult>('clean_ram');
-      setMessage((fa ? 'آزاد شد ' : 'Freed ') + formatBytes(result.freed_bytes));
-    } catch (e) {
-      setMessage(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="nf-tools">
-      {confirm ? (
-        <>
-          <span>
-            {fa
-              ? 'حافظهٔ همهٔ پردازش‌های مجاز پاک شود؟ ممکن است سرعت برنامه‌ها موقتاً کم شود.'
-              : 'Trim memory for all accessible processes? Apps may slow down temporarily.'}
-          </span>
-          <button className="nf-action" onClick={() => void clean()}>
-            {fa ? 'تأیید' : 'Confirm cleanup'}
-          </button>
-          <button className="nf-action" onClick={() => setConfirm(false)}>
-            {fa ? 'لغو' : 'Cancel'}
-          </button>
-        </>
-      ) : (
-        <button
-          className="nf-action"
-          disabled={busy || !isTauriRuntime()}
-          onClick={() => setConfirm(true)}
-        >
-          {fa ? 'پاک‌سازی حافظه' : 'Clean RAM'}
-        </button>
-      )}
-      <span role="status">{message}</span>
-    </div>
-  );
-}
 
 export function InspectPage({
   metric,
@@ -165,6 +119,7 @@ export function InspectPage({
           </div>
           <bdi>{current.value}</bdi>
         </header>
+        {metric === 'ram' && <RamControls settings={settings} patch={patch} demo={s.demo_mode} />}
         {metric === 'network' && (
           <>
             <div className="nf-tools">
@@ -275,7 +230,6 @@ export function InspectPage({
           {s.demo_mode ? ' · ' + l('Demo', 'نمایشی') : ''}
         </h2>
         <Inspection studio snapshot={s} settings={settings} metric={metric} />
-        {metric === 'ram' && <MemoryAction fa={fa} />}
       </section>
     </div>
   );

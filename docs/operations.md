@@ -15,6 +15,14 @@
 4. To retain an upstream profile, export its JSON in the original app. In XenFlow, paste it into System, choose Import, review the profile name, edge and widgets, then confirm. Apply the new profile separately. Imports accept schema 1 up to 128 KB. They create new layout and profile IDs. Startup registration and firewall state are outside the profile. A full database transfer from upstream is unsupported.
 5. Under Inspect → NET choose the active adapter. Auto prefers a physical connection. Select the tunnel by name for tunnel traffic. **Enable ping** is deliberate. The configured host receives the probes. Change the host and port in System and apply the target. Auto uses TCP if ICMP fails. HTTP HEAD measures response time and uses HTTPS for port 443. TCP and HTTP may follow proxy software differently than ICMP.
 
+## RAM cleaner
+
+XenFlow 1.5 settings load without a database migration. The existing automatic setting is retained. Open Studio → Inspect → RAM → Cleanup options to change it. Set exclusions before enabling automatic cleanup. The available trigger is 60–95% used RAM and the interval choices are 1, 2, 5 and 10 minutes. A manual run restarts the automatic interval. A five-second guard blocks rapid manual repeats across windows.
+
+The cleaner asks Windows to trim accessible application working sets. It skips protected processes, XenFlow, exact executable names in the exclusion list and, by default, the process owning the foreground window at the start of a run. With Studio focused this may be XenFlow itself. Exclude important game and editor executables by name. Use up to 64 names without paths or wildcards. Exclusions apply to both manual and automatic runs.
+
+No elevation, process termination or system cache flush is involved. Apps may pause briefly when pages are needed again. The reported change is a system-wide before/after sample and can include unrelated activity. A zero decrease is possible. Disable automatic cleanup if apps stutter. Demo mode simulates manual cleanup and suppresses automatic runs.
+
 ## Diagnostics
 
 | Symptom | Check |

@@ -85,6 +85,7 @@ s.recent_history = Array.from({ length: 60 }, (_, i) => ({
                 'plugin:event|listen': 1,
                 get_settings: location.search.includes('grip') ? {...settings,keep_expanded:false,auto_hide:true} : settings,
                 get_snapshot: s,
+                clean_ram: { trimmed_processes: 12, freed_bytes: 268435456, before_used_bytes: 8589934592, after_used_bytes: 8321499136 },
                 list_layouts: layouts,
                 list_profiles: profiles,
                 get_monitors: [],
@@ -128,6 +129,17 @@ s.recent_history = Array.from({ length: 60 }, (_, i) => ({
       await save('notch');
       for (const width of [320, 380]) {
         await page.setViewportSize({ width, height: 640 });
+        const brush = page.locator('.ram-quick .ram-brush');
+        await brush.click();
+        await page.locator('.ram-quick .ram-question').waitFor();
+        const fits = await page.locator('.nf-ram').evaluate(card => {
+          const box = sel => card.querySelector(sel).getBoundingClientRect();
+          const icon = box('.ram-brush'), pct = box('.nf-title b'), arrow = box('.nf-title svg:last-child');
+          return card.scrollWidth <= card.clientWidth + 1 &&
+            [pct, arrow].every(r => icon.right <= r.left + 1 || r.right <= icon.left + 1);
+        });
+        if (!fits) throw Error(language+' RAM overlap at '+width);
+        await page.locator('.ram-quick .ram-question button').first().click();
         const bounds = await page.getByTestId('expanded-dashboard').boundingBox();
         if (bounds.width > width + 1 || bounds.x < -1)
           throw Error('Overflow ' + JSON.stringify(bounds));
@@ -177,6 +189,16 @@ s.recent_history = Array.from({ length: 60 }, (_, i) => ({
         await rail.nth(index).focus();
         await page.keyboard.press('Enter');
         await page.getByTestId('inspect-'+id).waitFor();
+        if (id === 'ram') {
+          await page.locator('.ram-controls summary').click();
+          await page.locator('#ram-exe').waitFor();
+          if (await page.locator('.ram-controls').evaluate(el => el.scrollWidth > el.clientWidth + 1))
+            throw Error(language+' RAM controls overflow');
+          await save('ram');
+          await page.locator('.ram-manual .ram-brush').click();
+          await page.locator('.ram-manual .ram-yes').click();
+          await page.locator('.ram-feedback').waitFor();
+        }
       }
       if (errors.length) throw Error(errors.join('\n'));
       console.log(language, 'notch widths, topology, warm + cold Inspect passed');

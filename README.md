@@ -1,4 +1,4 @@
-# XenFlow 1.5.0
+# XenFlow 1.6.0
 
 A Windows hardware monitor based on [Prot0nX/NotchFlow 1.3.0](https://github.com/Prot0nX/NotchFlow/tree/b634d1d0e3e55c545fa13960f166f171b1570592). This Windows x64 build has its own identity and data directory. Standard mode works without administrator access. The optional privileged monitor is disabled in this unsigned package.
 
@@ -23,7 +23,7 @@ Hover over the small grip on the right edge for 200 ms. Click a compact metric t
 | Where | What to use it for |
 |---|---|
 | Analytics → Overview | Select one of six components on the motherboard. Inspect opens the corresponding resource. Use Customize to move, size, hide or restore cards. |
-| Inspect | Check live readings and recent samples. CPU and RAM rankings describe current activity only. RAM cleanup requires confirmation here. |
+| Inspect | Check live readings and recent samples. CPU and RAM rankings describe current activity only. Clean RAM or adjust the trigger and exclusions under RAM → Cleanup options. |
 | Inspect → NET | Select Auto or pin one Windows interface. Compare adapters separately. Enable ping explicitly. |
 | Analytics → Network | View system-wide app socket counts. Per-app bandwidth needs the verified package described in the [runbook](docs/operations.md). |
 | Design | Edit widgets, colors, layout, position, size and monitor. |
@@ -34,6 +34,16 @@ Hover over the small grip on the right edge for 200 ms. Click a compact metric t
 ![Studio overview with interactive hardware topology, simulated readings](docs/screens/studio-en.png)
 
 ![Network inspection with separate adapter readings, simulated data](docs/screens/network-en.png)
+
+## RAM cleaner
+
+Select the brush beside the expanded RAM percentage and confirm. Clicking the rest of the card still opens its details. Studio → Inspect → RAM shows the change in used memory and the number of processes trimmed. In Demo, cleanup is simulated.
+
+Under **Cleanup options**, add executable names such as `game.exe` to skip every matching process. Foreground protection defaults to on. Automatic cleanup defaults to off. When enabled it starts at 85% usage by default, with at least two minutes between automatic runs. The same exclusions apply to both modes. See [cleanup behavior](docs/operations.md#ram-cleaner) for limits.
+
+![RAM cleanup options with simulated data](docs/screens/ram-en.png)
+
+The cleaner uses XenFlow's Rust and Windows API implementation. [WinMemoryCleaner](https://github.com/IgorMundstein/WinMemoryCleaner) inspired the exclusion list and automatic controls.
 
 ## How readings work
 

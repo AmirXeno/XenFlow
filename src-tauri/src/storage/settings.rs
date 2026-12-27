@@ -350,6 +350,10 @@ pub struct AppSettings {
     pub history_retention_hours: u32,
     #[serde(default)]
     pub ram_auto_clean_enabled: bool,
+    #[serde(default = "default_true")]
+    pub ram_skip_foreground: bool,
+    #[serde(default)]
+    pub ram_exclusions: Vec<String>,
     #[serde(default = "default_ram_auto_clean_threshold_pct")]
     pub ram_auto_clean_threshold_pct: u8,
     #[serde(default = "default_ram_auto_clean_cooldown_secs")]
@@ -406,6 +410,8 @@ impl Default for AppSettings {
             history_enabled: true,
             history_retention_hours: default_history_retention_hours(),
             ram_auto_clean_enabled: false,
+            ram_skip_foreground: true,
+            ram_exclusions: Vec::new(),
             ram_auto_clean_threshold_pct: default_ram_auto_clean_threshold_pct(),
             ram_auto_clean_cooldown_secs: default_ram_auto_clean_cooldown_secs(),
             persist_network_blocks: false,
@@ -488,6 +494,19 @@ impl AppSettings {
         self.polling_interval_ms = self.polling_interval_ms.clamp(250, 10_000);
         self.ui_refresh_ms = self.ui_refresh_ms.clamp(250, 5_000);
         self.history_retention_hours = self.history_retention_hours.clamp(1, 168);
+        if self.ram_exclusions.len() > 64 {
+            return Err("Use up to 64 RAM exclusions".into());
+        }
+        for name in &mut self.ram_exclusions {
+            *name = name.trim().to_lowercase();
+            if name.len() <= 4 || name.len() > 255 || !name.ends_with(".exe")
+                || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+                || name.chars().any(char::is_control) {
+                return Err("Use an executable name such as game.exe".into());
+            }
+        }
+        self.ram_exclusions.sort();
+        self.ram_exclusions.dedup();
         self.ram_auto_clean_threshold_pct = self.ram_auto_clean_threshold_pct.clamp(60, 95);
         self.ram_auto_clean_cooldown_secs = self.ram_auto_clean_cooldown_secs.clamp(30, 3600);
 
@@ -705,10 +724,19 @@ mod tests {
         let mut val = serde_json::to_value(AppSettings::default()).unwrap();
         let obj = val.as_object_mut().unwrap();
         obj.remove("ram_auto_clean_enabled");
+        obj.remove("ram_skip_foreground");
+        obj.remove("ram_exclusions");
         obj.remove("ram_auto_clean_threshold_pct");
         obj.remove("ram_auto_clean_cooldown_secs");
         let parsed: AppSettings = serde_json::from_value(val).expect("ram auto clean compat");
         assert!(!parsed.ram_auto_clean_enabled);
+        assert!(parsed.ram_skip_foreground && parsed.ram_exclusions.is_empty());
+        let mut check = parsed.clone();
+        check.ram_exclusions = vec![" Game.exe ".into(), "game.EXE".into()];
+        check.validate_and_clamp().unwrap();
+        assert_eq!(check.ram_exclusions, ["game.exe"]);
+        check.ram_exclusions = vec!["../game.exe".into()];
+        assert!(check.validate_and_clamp().is_err());
         assert_eq!(parsed.ram_auto_clean_threshold_pct, 85);
         assert_eq!(parsed.ram_auto_clean_cooldown_secs, 120);
 
