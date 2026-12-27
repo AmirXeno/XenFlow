@@ -10,7 +10,7 @@ mod window;
 
 use alerts::types::AlertEvent;
 use sensors::engine;
-use sensors::net_processes::{self, NetworkProcessManager};
+use sensors::net_processes::NetworkProcessManager;
 use sensors::ram_cleaner::RamCleanerState;
 use sensors::types::{HardwareSnapshot, HistoryPoint};
 use std::collections::VecDeque;
@@ -82,9 +82,12 @@ impl AppState {
 
 // ===== INITIALIZATION =====
 fn main() {
-    net_processes::wait_for_parent_exit_if_requested();
-
-    let db_path = db::default_db_path();
+    let smoke = std::env::args().skip(1).any(|a| a == "--smoke-test");
+    let db_path = if smoke {
+        std::path::PathBuf::from(":memory:")
+    } else {
+        db::default_db_path()
+    };
     let database = match Database::open_at(&db_path) {
         Ok(d) => Arc::new(d),
         Err(err) => {
@@ -93,7 +96,10 @@ fn main() {
         }
     };
 
-    let mut initial_settings = database.load_settings().unwrap_or_default();
+    let mut initial_settings = database.load_settings().unwrap_or_else(|err| {
+        logging::error("main", "Settings recovery required", &err);
+        panic!("Settings recovery required: {err}");
+    });
     initial_settings.start_with_windows = window::autostart::is_enabled();
 
     let async_settings = Arc::new(RwLock::new(initial_settings.clone()));
@@ -104,7 +110,6 @@ fn main() {
         Arc::new(RwLock::new(VecDeque::with_capacity(50)));
     let ram_cleaner = Arc::new(Mutex::new(RamCleanerState::new()));
     let net_processes = Arc::new(NetworkProcessManager::new(Arc::clone(&database)));
-    net_processes.init_blocked_apps(initial_settings.persist_network_blocks);
 
     let state = AppState {
         db: Arc::clone(&database),
@@ -126,6 +131,7 @@ fn main() {
             commands::get_settings,
             commands::update_settings,
             commands::get_snapshot,
+            sensors::ranking::process_rankings,
             commands::get_monitors,
             commands::set_position,
             commands::set_custom_position,
@@ -138,7 +144,8 @@ fn main() {
             commands::kill_network_process,
             commands::disconnect_network_process,
             commands::unblock_network_process,
-            commands::relaunch_as_admin,
+            commands::set_network_monitor,
+            commands::network_monitor_available,
             commands::open_studio,
             commands::toggle_demo_mode,
             commands::set_keep_open,
@@ -164,6 +171,7 @@ fn main() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            net_processes.init_blocked_apps(initial_settings.persist_network_blocks);
             logging::info("main", "NotchFlow starting up");
 
             if let Err(err) = window::tray::setup_tray(&handle) {
@@ -184,6 +192,20 @@ fn main() {
             window::fullscreen::start_watcher(handle.clone());
             window::hit_test::start_poller(handle.clone());
 
+            if smoke {
+                let test_app = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+                    let data = test_app.state::<AppState>();
+                    let snapshots = data.live_ring.read().await.len();
+                    let ok = snapshots >= 2 && test_app.get_webview_window("notch").is_some();
+                    logging::info(
+                        "smoke",
+                        &format!("Notch WebView and sampler check: {ok}, samples={snapshots}"),
+                    );
+                    test_app.exit(if ok { 0 } else { 2 });
+                });
+            }
             engine::spawn_engine(
                 handle,
                 Arc::clone(&database),

@@ -1,6 +1,6 @@
 [package]
-name = "notchflow"
-version = "1.3.0"
+name = "notchflow-personal"
+version = "1.4.1"
 description = "Windows Real-Time Hardware Monitor & Customizable Dynamic Notch"
 authors = ["NotchFlow Contributors"]
 edition = "2021"
@@ -10,6 +10,7 @@ license = "MIT"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+notchflow-monitor = { path = "../monitor" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
@@ -48,6 +49,7 @@ windows = { version = "0.58", features = [
   "Win32_System_Threading",
   "Win32_Security",
   "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
   "Win32_Networking_WinSock",
   "Win32_UI_Shell",
 ] }

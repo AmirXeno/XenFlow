@@ -95,6 +95,7 @@ export interface NetworkProcessEntry {
 }
 
 export interface NetworkProcessSnapshot {
+  monitor_running?: boolean;
   elevated: boolean;
   etw_active: boolean;
   processes: NetworkProcessEntry[];
@@ -136,6 +137,7 @@ export interface GpuMetrics {
 }
 
 export interface NetworkInterfaceMetrics {
+  id?: string;
   name: string;
   interface_type: string;
   connected: boolean;
@@ -267,6 +269,7 @@ export interface AppearanceStyle {
 }
 
 export interface HistoryPoint {
+  network_id?: string | null;
   timestamp_ms: number;
   cpu_pct: number | null;
   ram_pct: number | null;
@@ -307,6 +310,9 @@ export interface AnalyticsPayload {
 }
 
 export interface HardwareSnapshot {
+  active_network_id?: string | null;
+  probe_method?: string | null;
+  probe_target?: string | null;
   timestamp_ms: number;
   demo_mode: boolean;
   lhm_connected: boolean;
@@ -484,6 +490,7 @@ export interface AppSettings {
   network_unit: NetworkUnit;
   selected_gpu_index: number;
   selected_network_interface: string | null;
+  selected_network_label?:string|null;
   selected_drive_mount: string | null;
   lhm_enabled: boolean;
   lhm_url: string;
@@ -535,8 +542,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   expand_on_click: true,
   keep_expanded: false,
   hide_on_fullscreen: true,
-  fullscreen_behavior: 'auto_hide',
-  auto_hide: false,
+  fullscreen_behavior: 'hide',
+  auto_hide: true,
   click_through_mode: false,
   start_with_windows: false,
   demo_mode: false,

@@ -1,0 +1,39 @@
+# Running and recovering FatFlow
+
+## First use
+
+1. Verify the SHA-256 manifest in the local package. Use `Get-FileHash -Algorithm SHA256 -LiteralPath '.\notchflow-personal.exe'`. Hashes identify the files built here. This local candidate has no publisher signature.
+2. Run the standalone executable for a trial or use the x64 NSIS installer for normal per-user shortcuts. Choose one copy at a time. Neither requires running the app as administrator. The installer uses Tauri's WebView2 download bootstrapper. When WebView2 is missing, provide network access or install a trusted Microsoft Evergreen runtime first.
+3. Look for the right-edge grip and the **FatFlow** tray tooltip. If the two editions overlap, use the FatFlow tray menu to open Studio and select another edge in Design. Show / Hide Notch and Reset Position are recovery controls. Fullscreen Hide applies to the target display.
+4. To retain an upstream profile, export its JSON in the original app. In FatFlow, paste it into System, choose Import, review the profile name, edge and widgets, then confirm. Apply the new profile separately. Imports accept schema 1 up to 128 KB. They create new layout and profile IDs. Startup registration and firewall state are outside the profile. A full database transfer from upstream is unsupported.
+5. Under Inspect → NET choose the active adapter. Auto prefers a physical connection. Select the tunnel by name for tunnel traffic. **Enable ping** is deliberate. The configured host receives the probes. Change the host and port in System and apply the target. Auto uses TCP if ICMP fails. HTTP HEAD measures response time and uses HTTPS for port 443. TCP and HTTP may follow proxy software differently than ICMP.
+
+## Diagnostics
+
+| Symptom | Check |
+|---|---|
+| No grip | Exit fullscreen, use the FatFlow tray visibility toggle and Reset Position. Check click-through and the selected monitor. |
+| No speed or gaps | Check the pinned adapter. A missing or disconnected source, first sample, counter rollback or long sampling gap produces unavailable data. Select Auto to release a missing pin. |
+| VPN traffic differs from Ethernet | Physical and tunnel counters overlap. Read each independently. Windows chooses the probe route separately. |
+| Ping off, stale or failed | Check the enabled switch, host, port and method in System. Inspect shows the actual method and error. Try a reachable TCP endpoint you control if the host disallows ICMP. DNS delay can hold the one background worker until Windows returns. |
+| Missing temperatures, fan or game FPS | Inspect the sensor source. Only enable the optional local hardware bridge when available. Ambiguous GPU/drive bridge values are skipped when multiple devices exist. Desktop FPS represents desktop presentation. |
+| App rates unavailable | Standard mode shows open sockets. Neither a disconnected network nor an application bandwidth value can be inferred from that count. |
+| Studio fails to load | Retry the affected query or reopen Studio. With FatFlow closed, keep a copy of the log and rename its `studio-window.json` to reset the saved window rectangle. |
+| Invalid settings or newer schema | Preserve the complete data directory and inspect the startup log. Do not edit the original SQLite record in place. Restore a compatible personal backup or rename the entire FatFlow data directory while closed to start clean. |
+
+## Storage and rollback
+
+Release data lives in `%LOCALAPPDATA%\NotchFlowPersonal`. Debug data lives in `%LOCALAPPDATA%\NotchFlowPersonalDev`. The SQLite file is `notchflow.db`, the log is `logs\notchflow.log` and saved Studio bounds are in `studio-window.json`. The FatFlow startup entry under the current user's Run key is `NotchFlowPersonal`. WebView data uses the distinct Tauri identity. A prior personal schema is backed up as `notchflow.v<version>-<timestamp>.backup` before upgrade with SQLite VACUUM INTO. The v5 schema records adapter and GPU source identity. Older history has no attribution, so its device-specific series are suppressed.
+
+- Before changing versions, turn off startup in System and stop optional monitoring. Remove any temporary blocks from a separately authorized maintenance session. Quit **FatFlow** from its tray menu. Verify `Get-Process notchflow-personal, notchflow-monitor -ErrorAction SilentlyContinue` returns no process.
+- Copy the entire closed FatFlow directory, including any WAL and SHM files. Preserve the failed state separately. Never pair a restored database with WAL/SHM files from another state.
+- Uninstall only FatFlow through Windows Installed Apps if installed. For a standalone trial simply stop using its executable. Relaunch the upstream edition with its own data. Do not remove the original's startup entries or traces.
+- To restore a previous personal build, use a matching backup in a fresh FatFlow directory and compatible executable. Rename a standalone SQLite backup to `notchflow.db`. Verify tray access, layout ordering, alerts, adapter selection and recent samples before enabling startup again.
+
+## Optional network monitor
+
+The unsigned, current-user candidate is intentionally in standard mode. Its monitor allowlist is empty. The app has no general elevation command. The source for a separate helper is under `monitor`. Running the helper directly or copying an unsigned binary beside the UI is unsupported. No service is installed.
+
+A future managed build requires a trusted signing identity, protected x64 Program Files installation, peer review and a signed installer. Build and verify the signed helper first. Only the packaging pipeline may supply that exact approved binary through `NOTCHFLOW_SIGNED_MONITOR` at UI compile time. Sign the UI as well. The runtime compares the helper with embedded bytes and checks Authenticode on both fixed paths. The current installer does not provision this protected layout. No signed helper package has been qualified.
+
+The supported request is an explicit, confirmed start in Studio. The local pipe rejects remote clients, checks expected process IDs and session and uses a versioned heartbeat. The helper owns one Kernel-Network ETW trace, emits bounded PID byte deltas in memory, and accepts no process, firewall, filesystem or arbitrary provider commands. Capture stops after missing heartbeats for three seconds or after one hour. Reopening after expiry needs fresh consent. A crash can leave an ETW session. An administrator can inspect `logman query -ets` in a test environment and verify ownership of `NotchFlowPersonalNetTrace` before cleanup. Never stop an unrelated session. Test denied UAC, startup failure, peer substitution, malformed messages, trace loss, orphan cleanup and signed upgrade before distributing such a build.

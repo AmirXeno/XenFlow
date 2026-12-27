@@ -32,7 +32,7 @@ static LOG_LOCK: Mutex<()> = Mutex::new(());
 // ===== CORE LOGIC =====
 pub fn log_file_path() -> PathBuf {
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("NotchFlow").join("logs").join("notchflow.log")
+    base.join(if cfg!(debug_assertions) { "NotchFlowPersonalDev" } else { "NotchFlowPersonal" }).join("logs").join("notchflow.log")
 }
 
 pub fn write_log(level: LogLevel, module: &str, message: &str, error: Option<&str>) {

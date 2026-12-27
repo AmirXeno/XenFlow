@@ -1,13 +1,7 @@
-import { memo, useMemo } from 'react';
-import {
-  Activity,
-  Cpu,
-  HardDrive,
-  MemoryStick,
-  MonitorUp,
-  Wifi,
-  Zap,
-} from 'lucide-react';
+import { disk, network, latency, type Metric } from '../../lib/telemetry';
+import { DEFAULT_SETTINGS, type AppSettings } from '../../types';
+import { memo, useEffect, useRef, useMemo } from 'react';
+import { Activity, Cpu, HardDrive, MemoryStick, MonitorUp, Wifi, Zap } from 'lucide-react';
 import type { HardwareSnapshot } from '../../types';
 import { formatPercent, formatPowerWatts } from '../../lib/format';
 import { useI18n } from '../../i18n';
@@ -16,6 +10,8 @@ import { IsometricMotherboardSvg, type TopologyLiveTelemetry } from './Isometric
 export type TopologyNodeId = 'all' | 'cpu' | 'ram' | 'gpu' | 'network' | 'storage' | 'power';
 
 interface HardwareTopologyCanvasProps {
+  settings?: AppSettings;
+  onInspect?: (m: Metric) => void;
   snapshot: HardwareSnapshot | null;
   selectedNode: TopologyNodeId;
   onSelectNode: (node: TopologyNodeId) => void;
@@ -33,31 +29,44 @@ interface NodePin {
 
 export const HardwareTopologyCanvas = memo(function HardwareTopologyCanvas({
   snapshot,
+  settings = DEFAULT_SETTINGS,
+  onInspect,
   selectedNode,
   onSelectNode,
 }: HardwareTopologyCanvasProps) {
   const { t } = useI18n();
+  const board = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = board.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(([entry]) =>
+      node.toggleAttribute('data-paused', !entry.isIntersecting),
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const cpuVal = snapshot?.cpu.total_usage.value ?? null;
   const ramVal = snapshot?.ram.utilization.value ?? null;
-  const gpuVal = snapshot?.gpus[0]?.utilization.value ?? null;
-  const pingVal = snapshot?.system.ping_ms.value ?? null;
-  const diskVal = snapshot?.drives[0]?.usage_pct.value ?? null;
-  const powerVal = snapshot?.cpu.power_watts.value ?? snapshot?.gpus[0]?.power_watts.value ?? null;
+  const gpuVal = snapshot?.gpus[settings.selected_gpu_index]?.utilization.value ?? null;
+  const online = !!network(snapshot, settings)?.connected;
+  const activity = disk(snapshot, settings)?.activity_pct.value ?? 0;
+  const diskVal = disk(snapshot, settings)?.usage_pct.value ?? null;
+  const powerVal = snapshot?.cpu.power_watts.value ?? null;
   const batVal = snapshot?.system.battery_pct.value ?? null;
-  const fanRpmVal = snapshot?.system.fan_speed_rpm.value ?? null;
+  const gpuFanPctVal = snapshot?.gpus[settings.selected_gpu_index]?.fan_speed_pct?.value ?? null;
 
   const telemetry = useMemo<TopologyLiveTelemetry>(
     () => ({
       cpuPct: cpuVal ?? 0,
       ramPct: ramVal ?? 0,
       gpuPct: gpuVal ?? 0,
-      diskPct: snapshot?.drives[0]?.activity_pct.value ?? 0,
+      diskPct: activity,
       powerWatts: powerVal ?? 0,
-      fanRpm: fanRpmVal,
-      networkOnline: pingVal !== null,
+      gpuFanPct: gpuFanPctVal,
+      networkOnline: online,
     }),
-    [cpuVal, ramVal, gpuVal, powerVal, fanRpmVal, pingVal, snapshot],
+    [cpuVal, ramVal, gpuVal, powerVal, gpuFanPctVal, online, activity],
   );
 
   const nodes: NodePin[] = [
@@ -91,7 +100,7 @@ export const HardwareTopologyCanvas = memo(function HardwareTopologyCanvas({
     {
       id: 'network',
       label: t.network,
-      value: pingVal !== null ? `${Math.round(pingVal)}ms` : 'N/A',
+      value: snapshot ? latency(snapshot, settings) : '—',
       color: 'var(--accent-net)',
       xPct: 14,
       yPct: 24,
@@ -108,7 +117,7 @@ export const HardwareTopologyCanvas = memo(function HardwareTopologyCanvas({
     },
     {
       id: 'power',
-      label: t.power,
+      label: powerVal !== null ? t.power : t.battery,
       value:
         powerVal !== null
           ? formatPowerWatts(powerVal)
@@ -129,6 +138,7 @@ export const HardwareTopologyCanvas = memo(function HardwareTopologyCanvas({
   return (
     <div
       className="ws-card relative flex h-full min-h-[200px] w-full flex-col justify-between overflow-hidden p-3"
+      ref={board}
       data-testid="hardware-topology-canvas"
     >
       {/* Top status bar inside topology canvas */}
@@ -139,6 +149,12 @@ export const HardwareTopologyCanvas = memo(function HardwareTopologyCanvas({
             {t.analytics.topologyTitle}
           </span>
         </div>
+        {selectedNode !== 'all' && onInspect && (
+          <button className="nf-action" type="button" onClick={() => onInspect(selectedNode)}>
+            {settings.language === 'fa' ? 'بررسی' : 'Inspect'} ·{' '}
+            {nodes.find((n) => n.id === selectedNode)?.label}
+          </button>
+        )}
         {selectedNode !== 'all' ? (
           <button
             type="button"
@@ -172,6 +188,7 @@ export const HardwareTopologyCanvas = memo(function HardwareTopologyCanvas({
               type="button"
               data-testid={`topology-node-${node.id}`}
               aria-pressed={active}
+              aria-label={node.label + ' · ' + node.value}
               onClick={() => handleToggle(node.id)}
               style={{
                 left: `${node.xPct}%`,
@@ -194,7 +211,10 @@ export const HardwareTopologyCanvas = memo(function HardwareTopologyCanvas({
                 <Icon size={12} />
               </span>
               <span className="font-semibold whitespace-nowrap">{node.label}</span>
-              <span className="telemetry-value whitespace-nowrap font-bold" style={{ color: node.color }}>
+              <span
+                className="telemetry-value whitespace-nowrap font-bold"
+                style={{ color: node.color }}
+              >
                 {node.value}
               </span>
             </button>

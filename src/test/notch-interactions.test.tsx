@@ -33,7 +33,7 @@ describe('InverseFillets', () => {
 });
 
 describe('NotchApp hover, click, pin, drag, and collapse interactions', () => {
-  it('delays hover expand, collapses on leave, expands on click, pins, and collapses via button', () => {
+  it('delays grip reveal, hides on leave, expands on click, pins, and collapses via button', () => {
     vi.useFakeTimers();
     render(<NotchApp />);
     const compact = screen.getByTestId('compact-notch');
@@ -46,7 +46,8 @@ describe('NotchApp hover, click, pin, drag, and collapse interactions', () => {
     act(() => {
       vi.advanceTimersByTime(HOVER_EXPAND_DELAY_MS + 20);
     });
-    expect(screen.getByTestId('expanded-loading')).toBeInTheDocument();
+    expect(shell.dataset.autoHidden).toBe('false');
+    expect(screen.queryByTestId('expanded-loading')).toBeNull();
 
     // Leaving collapses back to compact
     fireEvent.mouseLeave(shell);
@@ -64,7 +65,7 @@ describe('NotchApp hover, click, pin, drag, and collapse interactions', () => {
 
     // Collapse button closes expanded dashboard
     fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
-    expect(screen.getByTestId('expanded-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('expanded-loading')).toBeNull();
   });
 
   it('drags compact notch along vertical edge, cancels hover expand, and suppresses click expand', () => {
@@ -240,7 +241,7 @@ describe('AppearanceTab and PositionTab', () => {
       </I18nProvider>,
     );
 
-    expect(screen.getByRole('button', { name: 'Auto-Hide (Hover)' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Hide Completely' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
@@ -321,18 +322,19 @@ describe('NotchApp fullscreen auto-hide behavior', () => {
       expect(shell.getAttribute('data-auto-hidden')).toBe('true');
       expect(screen.getByTestId('compact-notch')).toBeInTheDocument();
 
-      // Cursor enters notch zone -> reveals immediately
+      // Cursor enters the zone. Short passes do not reveal.
       act(() => {
         handlers.get('window://notch-hover')?.({ payload: true });
       });
-      expect(shell.getAttribute('data-auto-hidden')).toBe('false');
+      expect(shell.getAttribute('data-auto-hidden')).toBe('true');
 
-      // Mouse enter expands after delay
+      // Mouse enter reveals compact readings after delay
       fireEvent.mouseEnter(shell);
       act(() => {
         vi.advanceTimersByTime(HOVER_EXPAND_DELAY_MS + 20);
       });
-      expect(screen.getByTestId('expanded-loading')).toBeInTheDocument();
+      expect(shell.dataset.autoHidden).toBe('false');
+      expect(screen.queryByTestId('expanded-loading')).toBeNull();
 
       // Leaving hides it again
       fireEvent.mouseLeave(shell);

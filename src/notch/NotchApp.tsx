@@ -9,10 +9,8 @@ import {
   type AppSettings,
   type EdgeOffset,
   type HardwareSnapshot,
-  type NetworkPopoverDirection,
   type NotchLayout,
   type NotchPosition,
-  type RamCleanResult,
 } from '../types';
 import {
   DRAG_THRESHOLD_PX,
@@ -30,7 +28,7 @@ import { I18nProvider } from '../i18n';
 import { CompactNotch } from './CompactNotch';
 import { ExpandedDashboard } from './ExpandedDashboard';
 import { InverseFillets } from './InverseFillets';
-import { NetworkProcessPopover, type PopoverHitRect } from './NetworkProcessPopover';
+import type { Metric } from '../lib/telemetry';
 
 function getAlignmentClass(position: NotchPosition): string {
   switch (position) {
@@ -63,9 +61,12 @@ function getShellRadiusClass(position: NotchPosition): string {
   if (position === 'custom_floating') {
     return 'rounded-[var(--radius-outer)] border border-[var(--border-subtle)]';
   }
-  if (position === 'right_edge') return 'rounded-l-[var(--radius-outer)] border-y border-l border-[var(--border-subtle)]';
-  if (position === 'left_edge') return 'rounded-r-[var(--radius-outer)] border-y border-r border-[var(--border-subtle)]';
-  if (position.startsWith('top_')) return 'rounded-b-[var(--radius-outer)] border-x border-b border-[var(--border-subtle)]';
+  if (position === 'right_edge')
+    return 'rounded-l-[var(--radius-outer)] border-y border-l border-[var(--border-subtle)]';
+  if (position === 'left_edge')
+    return 'rounded-r-[var(--radius-outer)] border-y border-r border-[var(--border-subtle)]';
+  if (position.startsWith('top_'))
+    return 'rounded-b-[var(--radius-outer)] border-x border-b border-[var(--border-subtle)]';
   return 'rounded-t-[var(--radius-outer)] border-x border-t border-[var(--border-subtle)]';
 }
 
@@ -97,23 +98,12 @@ export function NotchApp() {
   const [snapshot, setSnapshot] = useState<HardwareSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hovered, setHovered] = useState(false);
-  const [netPopoverDir, setNetPopoverDir] = useState<NetworkPopoverDirection | null>(null);
-  const [anchorRect, setAnchorRect] = useState<{
-    left: number;
-    top: number;
-    right: number;
-    bottom: number;
-    width: number;
-    height: number;
-  } | null>(null);
+  const [metric, setMetric] = useState<Metric | undefined>();
   const [cursorInZone, setCursorInZone] = useState(false);
   const [clickedOpen, setClickedOpen] = useState(false);
   const [fullscreenActive, setFullscreenActive] = useState(false);
   const [activeAlert, setActiveAlert] = useState<AlertEvent | null>(null);
   const [alertExpandActive, setAlertExpandActive] = useState(false);
-  const [cleaningRam, setCleaningRam] = useState(false);
-  const [ramCooldownActive, setRamCooldownActive] = useState(false);
-  const [ramCleanFeedback, setRamCleanFeedback] = useState<RamCleanResult | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [dragRatio, setDragRatio] = useState<number | null>(null);
   const [viewportSize, setViewportSize] = useState(() => ({
@@ -125,11 +115,6 @@ export function NotchApp() {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const alertTimerRef = useRef<number | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
-  const netPopoverCloseTimerRef = useRef<number | null>(null);
-  const netWidgetHoveredRef = useRef(false);
-  const netPopoverHoveredRef = useRef(false);
-  const ramFeedbackTimerRef = useRef<number | null>(null);
-  const ramCooldownTimerRef = useRef<number | null>(null);
   const dragStateRef = useRef<ActiveDragState | null>(null);
   const suppressClickRef = useRef(false);
   const compactCenterRef = useRef<number | null>(null);
@@ -141,23 +126,18 @@ export function NotchApp() {
   const fullscreenAutoHide = fullscreenActive && fullscreenBehavior === 'auto_hide';
   const effectiveKeepExpanded = settings.keep_expanded && !fullscreenAutoHide && !fullscreenHide;
 
-  const isExpanded =
-    !fullscreenHide &&
-    (effectiveKeepExpanded ||
-      alertExpandActive ||
-      clickedOpen ||
-      (settings.expand_on_hover && hovered));
-
-  const isAutoHidden =
-    fullscreenHide ||
-    ((settings.auto_hide || fullscreenAutoHide) &&
-      !cursorInZone &&
-      !hovered &&
-      netPopoverDir === null &&
-      !clickedOpen &&
-      !effectiveKeepExpanded &&
-      !alertExpandActive &&
-      !isDragging);
+  const stage = fullscreenHide
+    ? 'hidden'
+    : effectiveKeepExpanded ||
+        alertExpandActive ||
+        clickedOpen ||
+        (settings.expand_on_hover && hovered && !settings.auto_hide && !fullscreenAutoHide)
+      ? 'expanded'
+      : (settings.auto_hide || fullscreenAutoHide) && !hovered && !isDragging
+        ? 'grip'
+        : 'compact';
+  const isExpanded = stage === 'expanded';
+  const isAutoHidden = stage === 'grip' || stage === 'hidden';
 
   const axis = getEdgeSlideAxis(settings.position);
   const currentOffsetKey = offsetKey(settings.monitor_name, settings.position);
@@ -196,68 +176,6 @@ export function NotchApp() {
     }
   }, []);
 
-  const clearNetPopoverCloseTimer = useCallback(() => {
-    if (netPopoverCloseTimerRef.current !== null) {
-      window.clearTimeout(netPopoverCloseTimerRef.current);
-      netPopoverCloseTimerRef.current = null;
-    }
-  }, []);
-
-  const scheduleCloseNetPopover = useCallback(() => {
-    clearNetPopoverCloseTimer();
-    netPopoverCloseTimerRef.current = window.setTimeout(() => {
-      netPopoverCloseTimerRef.current = null;
-      if (!netWidgetHoveredRef.current && !netPopoverHoveredRef.current) {
-        setNetPopoverDir(null);
-      }
-    }, 220);
-  }, [clearNetPopoverCloseTimer]);
-
-  const syncPopoverHitRect = useCallback((rect: PopoverHitRect | null) => {
-    if (!isTauriRuntime()) return;
-    invoke('update_popover_hit_rect', { rect }).catch(() => {});
-  }, []);
-
-  const handleNetWidgetHover = useCallback(
-    (direction: NetworkPopoverDirection | null) => {
-      if (direction !== null) {
-        if (isExpanded || isDragging || fullscreenHide) return;
-        netWidgetHoveredRef.current = true;
-        clearNetPopoverCloseTimer();
-        clearHoverTimer();
-        setHovered(false);
-        const el = shellRef.current;
-        if (el) {
-          const rect = el.getBoundingClientRect();
-          setAnchorRect({
-            left: rect.left,
-            top: rect.top,
-            right: rect.right,
-            bottom: rect.bottom,
-            width: rect.width,
-            height: rect.height,
-          });
-        }
-        setNetPopoverDir(direction);
-      } else {
-        netWidgetHoveredRef.current = false;
-        scheduleCloseNetPopover();
-      }
-    },
-    [clearHoverTimer, clearNetPopoverCloseTimer, fullscreenHide, isDragging, isExpanded, scheduleCloseNetPopover],
-  );
-
-  const handleNetPopoverMouseEnter = useCallback(() => {
-    netPopoverHoveredRef.current = true;
-    clearNetPopoverCloseTimer();
-    clearHoverTimer();
-  }, [clearHoverTimer, clearNetPopoverCloseTimer]);
-
-  const handleNetPopoverMouseLeave = useCallback(() => {
-    netPopoverHoveredRef.current = false;
-    scheduleCloseNetPopover();
-  }, [scheduleCloseNetPopover]);
-
   const syncHitRect = useCallback(() => {
     const el = shellRef.current;
     if (!el || !isTauriRuntime()) return;
@@ -282,80 +200,21 @@ export function NotchApp() {
         ? prev
         : { width: rect.width, height: rect.height },
     );
-    setAnchorRect({
-      left: rect.left,
-      top: rect.top,
-      right: rect.right,
-      bottom: rect.bottom,
-      width: rect.width,
-      height: rect.height,
-    });
   }, []);
-
-  const showRamCleanFeedback = useCallback((result: RamCleanResult) => {
-    setRamCleanFeedback(result);
-    if (ramFeedbackTimerRef.current !== null) {
-      window.clearTimeout(ramFeedbackTimerRef.current);
-    }
-    ramFeedbackTimerRef.current = window.setTimeout(() => {
-      setRamCleanFeedback(null);
-      ramFeedbackTimerRef.current = null;
-    }, 3000);
-  }, []);
-
-  const startRamCooldown = useCallback(() => {
-    setRamCooldownActive(true);
-    if (ramCooldownTimerRef.current !== null) {
-      window.clearTimeout(ramCooldownTimerRef.current);
-    }
-    ramCooldownTimerRef.current = window.setTimeout(() => {
-      setRamCooldownActive(false);
-      ramCooldownTimerRef.current = null;
-    }, 5000);
-  }, []);
-
-  const handleCleanRam = useCallback(async () => {
-    if (cleaningRam || ramCooldownActive) return;
-    setCleaningRam(true);
-    try {
-      if (isTauriRuntime()) {
-        const result = await invoke<RamCleanResult>('clean_ram');
-        showRamCleanFeedback(result);
-        startRamCooldown();
-      } else {
-        const previewResult: RamCleanResult = {
-          before_used_bytes: 8_589_934_592,
-          after_used_bytes: 7_301_444_404,
-          freed_bytes: 1_288_490_188,
-          trimmed_processes: 16,
-          standby_purged: false,
-          elevated: false,
-          duration_ms: 120,
-          triggered_by: 'manual',
-          timestamp_ms: Date.now(),
-        };
-        showRamCleanFeedback(previewResult);
-        startRamCooldown();
-      }
-    } catch {
-      // Backend cooldown/concurrency guard errors are safely ignored in the UI.
-    } finally {
-      setCleaningRam(false);
-    }
-  }, [cleaningRam, ramCooldownActive, showRamCleanFeedback, startRamCooldown]);
 
   const fetchInitial = useCallback(async () => {
     if (!isTauriRuntime()) return;
     try {
       setError(null);
-      const [s, snap, list] = await Promise.all([
+      const [s, snap, list] = await Promise.allSettled([
         invoke<AppSettings>('get_settings'),
         invoke<HardwareSnapshot | null>('get_snapshot'),
         invoke<NotchLayout[]>('list_layouts'),
       ]);
-      setSettings(s);
-      if (snap) setSnapshot(snap);
-      if (list && list.length > 0) setLayouts(list);
+      if (s.status === 'fulfilled') setSettings(s.value);
+      if (snap.status === 'fulfilled' && snap.value) setSnapshot(snap.value);
+      if (list.status === 'fulfilled' && list.value?.length) setLayouts(list.value);
+      if (snap.status === 'rejected') throw snap.reason;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -389,31 +248,20 @@ export function NotchApp() {
       if (ev.payload.temp_expand_notch) {
         setAlertExpandActive(true);
       }
-      alertTimerRef.current = window.setTimeout(() => {
-        setAlertExpandActive(false);
-        setActiveAlert(null);
-        alertTimerRef.current = null;
-      }, Math.max(2, ev.payload.duration_secs) * 1000);
-    });
-
-    const unlistenRamCleaned = listen<RamCleanResult>('ram://cleaned', (ev) => {
-      showRamCleanFeedback(ev.payload);
-      if (ev.payload.triggered_by === 'manual') {
-        startRamCooldown();
-      }
+      alertTimerRef.current = window.setTimeout(
+        () => {
+          setAlertExpandActive(false);
+          setActiveAlert(null);
+          alertTimerRef.current = null;
+        },
+        Math.max(2, ev.payload.duration_secs) * 1000,
+      );
     });
 
     return () => {
       clearHoverTimer();
-      clearNetPopoverCloseTimer();
       if (alertTimerRef.current !== null) {
         window.clearTimeout(alertTimerRef.current);
-      }
-      if (ramFeedbackTimerRef.current !== null) {
-        window.clearTimeout(ramFeedbackTimerRef.current);
-      }
-      if (ramCooldownTimerRef.current !== null) {
-        window.clearTimeout(ramCooldownTimerRef.current);
       }
       unlistenSnap.then((fn) => fn());
       unlistenCfg.then((fn) => fn());
@@ -421,9 +269,8 @@ export function NotchApp() {
       unlistenFs.then((fn) => fn());
       unlistenHover.then((fn) => fn());
       unlistenAlert.then((fn) => fn());
-      unlistenRamCleaned.then((fn) => fn());
     };
-  }, [clearHoverTimer, clearNetPopoverCloseTimer, fetchInitial, showRamCleanFeedback, startRamCooldown]);
+  }, [clearHoverTimer, fetchInitial]);
 
   useEffect(() => {
     const onResize = () => {
@@ -436,7 +283,15 @@ export function NotchApp() {
   useLayoutEffect(() => {
     measureShell();
     syncHitRect();
-  }, [isExpanded, settings.position, settings.scale, placedPx, measureShell, syncHitRect]);
+  }, [
+    isExpanded,
+    isAutoHidden,
+    settings.position,
+    settings.scale,
+    placedPx,
+    measureShell,
+    syncHitRect,
+  ]);
 
   useEffect(() => {
     const el = shellRef.current;
@@ -451,12 +306,12 @@ export function NotchApp() {
   }, [isExpanded, settings.position, settings.scale, measureShell, syncHitRect]);
 
   useEffect(() => {
-    if (fullscreenAutoHide) {
+    if (fullscreenAutoHide || fullscreenHide) {
       clearHoverTimer();
       setClickedOpen(false);
       setHovered(false);
     }
-  }, [clearHoverTimer, fullscreenAutoHide]);
+  }, [clearHoverTimer, fullscreenAutoHide, fullscreenHide]);
 
   useEffect(() => {
     compactCenterRef.current = null;
@@ -518,41 +373,31 @@ export function NotchApp() {
     return () => window.removeEventListener('blur', handleWindowBlur);
   }, [finishDockedDrag]);
 
-  useEffect(() => {
-    if (isExpanded || isDragging || fullscreenHide) {
-      clearNetPopoverCloseTimer();
-      netWidgetHoveredRef.current = false;
-      netPopoverHoveredRef.current = false;
-      setNetPopoverDir(null);
-      syncPopoverHitRect(null);
-    }
-  }, [clearNetPopoverCloseTimer, fullscreenHide, isDragging, isExpanded, syncPopoverHitRect]);
-
   const handleMouseEnter = useCallback(() => {
     clearHoverTimer();
-    if (
-      pointerDownRef.current ||
-      dragStateRef.current?.dragging ||
-      isExpanded ||
-      netWidgetHoveredRef.current ||
-      netPopoverHoveredRef.current ||
-      netPopoverDir !== null
-    ) {
+    if (isExpanded || fullscreenHide || pointerDownRef.current || dragStateRef.current?.dragging)
       return;
-    }
-    if (!settings.expand_on_hover) return;
+    if (!settings.expand_on_hover && !settings.auto_hide && !fullscreenAutoHide) return;
     hoverTimerRef.current = window.setTimeout(() => {
-      hoverTimerRef.current = null;
-      if (
-        !pointerDownRef.current &&
-        !dragStateRef.current?.dragging &&
-        !netWidgetHoveredRef.current &&
-        !netPopoverHoveredRef.current
-      ) {
-        setHovered(true);
-      }
+      if (!pointerDownRef.current && !dragStateRef.current?.dragging) setHovered(true);
     }, HOVER_EXPAND_DELAY_MS);
-  }, [clearHoverTimer, isExpanded, netPopoverDir, settings.expand_on_hover]);
+  }, [
+    clearHoverTimer,
+    isExpanded,
+    fullscreenHide,
+    settings.expand_on_hover,
+    settings.auto_hide,
+    fullscreenAutoHide,
+  ]);
+
+  useEffect(() => {
+    if (cursorInZone) handleMouseEnter();
+    else {
+      clearHoverTimer();
+      setHovered(false);
+    }
+    return clearHoverTimer;
+  }, [cursorInZone, handleMouseEnter, clearHoverTimer]);
 
   const handleMouseLeave = useCallback(() => {
     clearHoverTimer();
@@ -719,12 +564,6 @@ export function NotchApp() {
   const shadowAlpha = Math.max(0, Math.min(1, ap.shadow_intensity));
   const surfaceBg = ap.custom_bg_color ?? undefined;
   const innerRadius = Math.max(4, ap.border_radius - ap.padding);
-  const ramCleanState = {
-    cleaning: cleaningRam,
-    cooldownActive: ramCooldownActive,
-    lastResult: ramCleanFeedback,
-  };
-
   const positionStyle: React.CSSProperties =
     settings.position === 'right_edge'
       ? { position: 'absolute', right: 0, top: `${placedPx}px` }
@@ -751,107 +590,106 @@ export function NotchApp() {
           onPointerCancel={handlePointerCancel}
           onClickCapture={handleClickCapture}
           data-testid="notch-shell"
+          data-stage={stage}
           data-dragging={isDragging ? 'true' : 'false'}
           data-auto-hidden={isAutoHidden ? 'true' : 'false'}
           data-edge-ratio={axis === 'free' ? undefined : activeRatio.toFixed(4)}
-          style={
-            {
-              ...positionStyle,
-              opacity: isAutoHidden ? 0 : settings.opacity,
-              pointerEvents: isAutoHidden ? 'none' : 'auto',
-              backgroundColor: surfaceBg,
-              backdropFilter: ap.blur_intensity > 0 ? `blur(${ap.blur_intensity}px)` : undefined,
-              boxShadow: isAutoHidden
-                ? 'none'
-                : `0 18px 42px rgba(0, 0, 0, ${shadowAlpha.toFixed(2)})`,
-              transitionDuration: isDragging ? '0ms' : `${ap.animation_duration_ms}ms`,
-              cursor: isDragging ? 'grabbing' : canDragCompact ? 'grab' : undefined,
-              ['--radius-outer' as string]: `${ap.border_radius}px`,
-              ['--radius-inner' as string]: `${innerRadius}px`,
-              transform: `scale(${isAutoHidden ? settings.scale * 0.94 : settings.scale})`,
-              transformOrigin: getTransformOrigin(settings.position),
-            }
-          }
+          style={{
+            ...positionStyle,
+            opacity: fullscreenHide ? 0 : isExpanded ? 1 : settings.opacity,
+            pointerEvents: fullscreenHide ? 'none' : 'auto',
+            backgroundColor: isAutoHidden ? settings.sensor_colors.cpu : surfaceBg,
+            backdropFilter: ap.blur_intensity > 0 ? `blur(${ap.blur_intensity}px)` : undefined,
+            boxShadow: isAutoHidden ? 'none' : `0 18px 42px rgba(0, 0, 0, ${shadowAlpha.toFixed(2)})`,
+            transitionDuration: isDragging ? '0ms' : `${ap.animation_duration_ms}ms`,
+            cursor: isDragging ? 'grabbing' : canDragCompact ? 'grab' : undefined,
+            ['--radius-outer' as string]: `${ap.border_radius}px`,
+            ['--radius-inner' as string]: `${innerRadius}px`,
+            transform: `scale(${settings.scale})`,
+            transformOrigin: getTransformOrigin(settings.position),
+          }}
           className={`notch-shell ${axis === 'free' ? 'relative' : ''} ${getShellRadiusClass(settings.position)}`}
         >
-          <InverseFillets position={settings.position} fill={surfaceBg ?? 'var(--surface-notch)'} />
-
-          {isExpanded ? (
-            <ExpandedDashboard
-              settings={settings}
-              snapshot={snapshot}
-              error={error}
-              activeAlert={activeAlert}
-              ramCleanState={ramCleanState}
-              onCleanRam={handleCleanRam}
-              onDismissAlert={() => {
-                setActiveAlert(null);
-                setAlertExpandActive(false);
-                if (alertTimerRef.current !== null) {
-                  window.clearTimeout(alertTimerRef.current);
-                  alertTimerRef.current = null;
-                }
+          {!isAutoHidden && (
+            <InverseFillets position={settings.position} fill={surfaceBg ?? 'var(--surface-notch)'} />
+          )}
+          {isAutoHidden && (
+            <div
+              data-testid="edge-grip"
+              onClick={() => {
+                if (!fullscreenHide && !dragStateRef.current?.dragging) setHovered(true);
               }}
-              onToggleKeepOpen={() => {
-                if (isTauriRuntime()) {
-                  invoke('set_keep_open', { keepOpen: !settings.keep_expanded }).catch(() => {});
-                } else {
-                  setSettings((prev) => ({ ...prev, keep_expanded: !prev.keep_expanded }));
-                }
-              }}
-              onOpenStudio={() => {
-                if (isTauriRuntime()) invoke('open_studio').catch(() => {});
-              }}
-              onOpenAnalytics={() => {
-                if (isTauriRuntime()) invoke('open_analytics').catch(() => {});
-              }}
-              onCollapse={() => {
-                setClickedOpen(false);
-                setHovered(false);
-                if (settings.keep_expanded && isTauriRuntime()) {
-                  invoke('set_keep_open', { keepOpen: false }).catch(() => {});
-                }
-              }}
-              onRetry={fetchInitial}
-              onEnableDemo={() => {
-                if (isTauriRuntime()) {
-                  invoke('toggle_demo_mode').catch(() => {});
-                }
-              }}
-            />
-          ) : (
-            <CompactNotch
-              settings={settings}
-              snapshot={snapshot}
-              layout={activeLayout}
-              ramCleanState={ramCleanState}
-              draggable={canDragCompact}
-              dragging={isDragging}
-              onCleanRam={handleCleanRam}
-              onNetWidgetHover={handleNetWidgetHover}
-              onExpand={() => {
-                if (settings.expand_on_click) setClickedOpen(true);
-              }}
-              onOpenStudio={() => {
-                if (isTauriRuntime()) invoke('open_studio').catch(() => {});
-              }}
+              style={{ width: axis === 'horizontal' ? 66 : 5, height: axis === 'horizontal' ? 5 : 66 }}
             />
           )}
+          <div hidden={isAutoHidden}>
+            {isExpanded ? (
+              <ExpandedDashboard
+                settings={settings}
+                snapshot={snapshot}
+                initialMetric={metric}
+                error={error}
+                activeAlert={activeAlert}
+                onDismissAlert={() => {
+                  setActiveAlert(null);
+                  setAlertExpandActive(false);
+                  if (alertTimerRef.current !== null) {
+                    window.clearTimeout(alertTimerRef.current);
+                    alertTimerRef.current = null;
+                  }
+                }}
+                onToggleKeepOpen={() => {
+                  if (isTauriRuntime()) {
+                    invoke('set_keep_open', { keepOpen: !settings.keep_expanded }).catch(() => {});
+                  } else {
+                    setSettings((prev) => ({ ...prev, keep_expanded: !prev.keep_expanded }));
+                  }
+                }}
+                onOpenStudio={() => {
+                  if (isTauriRuntime()) invoke('open_studio', { tab: 'system' }).catch(() => {});
+                }}
+                onOpenAnalytics={(selected) => {
+                  if (isTauriRuntime())
+                    invoke('open_studio', { tab: selected ?? 'analytics' }).catch(() => {});
+                }}
+                onCollapse={() => {
+                  setMetric(undefined);
+                  setAlertExpandActive(false);
+                  setClickedOpen(false);
+                  setHovered(false);
+                  if (settings.keep_expanded && isTauriRuntime()) {
+                    invoke('set_keep_open', { keepOpen: false }).catch(() => {});
+                  } else if (settings.keep_expanded) {
+                    setSettings((prev) => ({ ...prev, keep_expanded: false }));
+                  }
+                }}
+                onRetry={fetchInitial}
+                onEnableDemo={() => {
+                  if (isTauriRuntime()) {
+                    invoke('toggle_demo_mode').catch(() => {});
+                  }
+                }}
+              />
+            ) : (
+              <CompactNotch
+                settings={settings}
+                snapshot={snapshot}
+                layout={activeLayout}
+                draggable={canDragCompact}
+                dragging={isDragging}
+                onExpand={(selected) => {
+                  if (settings.expand_on_click) {
+                    setMetric(selected);
+                    setClickedOpen(true);
+                  }
+                }}
+                onOpenStudio={() => {
+                  if (isTauriRuntime()) invoke('open_studio', { tab: 'system' }).catch(() => {});
+                }}
+              />
+            )}
+          </div>
         </div>
-
-        <NetworkProcessPopover
-          open={!isExpanded && !fullscreenHide && !isDragging && netPopoverDir !== null}
-          direction={netPopoverDir ?? 'download'}
-          position={settings.position}
-          anchorRect={anchorRect}
-          viewportSize={viewportSize}
-          networkUnit={settings.network_unit}
-          demoMode={Boolean(snapshot?.demo_mode || settings.demo_mode)}
-          onMouseEnter={handleNetPopoverMouseEnter}
-          onMouseLeave={handleNetPopoverMouseLeave}
-          onDirectionChange={setNetPopoverDir}
-          onHitRectChange={syncPopoverHitRect}
-        />
       </div>
     </I18nProvider>
   );

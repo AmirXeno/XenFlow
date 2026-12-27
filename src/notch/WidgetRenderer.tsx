@@ -1,3 +1,4 @@
+import { network, disk, latency } from '../lib/telemetry';
 import { memo, type ReactNode } from 'react';
 import {
   Activity,
@@ -19,7 +20,6 @@ import {
   type AppSettings,
   type HardwareSnapshot,
   type NetworkPopoverDirection,
-  type RamCleanUiState,
   type SensorAvailability,
   type WidgetItem,
 } from '../types';
@@ -32,7 +32,7 @@ import {
   formatTemperature,
   formatUptime,
 } from '../lib/format';
-import { useI18n } from '../i18n';
+
 import { ProgressRing } from './ProgressRing';
 
 interface WidgetRendererProps {
@@ -40,8 +40,6 @@ interface WidgetRendererProps {
   settings: AppSettings;
   snapshot: HardwareSnapshot | null;
   vertical: boolean;
-  ramCleanState?: RamCleanUiState;
-  onCleanRam?: () => void;
   onNetWidgetHover?: (direction: NetworkPopoverDirection | null) => void;
 }
 
@@ -71,16 +69,9 @@ function resolveMetric(
   const entry = WIDGET_CATALOG.find((w) => w.type === item.widget_type);
   const color = item.accent_color ?? settings.sensor_colors[entry?.colorKey ?? 'cpu'];
 
-  const gpu = snapshot?.gpus[settings.selected_gpu_index] ?? snapshot?.gpus[0] ?? null;
-  const net =
-    snapshot?.network_interfaces.find((n) => n.name === settings.selected_network_interface) ??
-    snapshot?.network_interfaces[0] ??
-    null;
-  const drive =
-    snapshot?.drives.find((d) => d.mount_point === settings.selected_drive_mount) ??
-    snapshot?.drives[0] ??
-    null;
-
+  const gpu = snapshot?.gpus[settings.selected_gpu_index] ?? null;
+  const net = network(snapshot, settings);
+  const drive = disk(snapshot, settings);
   switch (item.widget_type) {
     case 'cpu_usage': {
       const val = snapshot?.cpu.total_usage.value ?? null;
@@ -183,7 +174,7 @@ function resolveMetric(
         label: 'DN',
         valueText: formatCompactSpeed(val, settings.network_unit),
         percent: null,
-        secondary: null,
+        secondary: net?.name ?? null,
         availability: net?.download_bps.availability ?? 'unavailable',
         icon: <ArrowDown size={iconSize} />,
         color,
@@ -196,7 +187,7 @@ function resolveMetric(
         label: 'UP',
         valueText: formatCompactSpeed(val, settings.network_unit),
         percent: null,
-        secondary: null,
+        secondary: net?.name ?? null,
         availability: net?.upload_bps.availability ?? 'unavailable',
         icon: <ArrowUp size={iconSize} />,
         color,
@@ -204,10 +195,9 @@ function resolveMetric(
       };
     }
     case 'ping': {
-      const val = snapshot?.system.ping_ms?.value ?? null;
       return {
         label: 'PING',
-        valueText: val !== null ? `${Math.round(val)}ms` : 'N/A',
+        valueText: snapshot ? latency(snapshot, settings) : 'N/A',
         percent: null,
         secondary: null,
         availability: snapshot?.system.ping_ms?.availability ?? 'unavailable',
@@ -230,17 +220,17 @@ function resolveMetric(
       };
     }
     case 'disk_rw': {
-      const r = drive?.read_bps.value ?? null;
-      const w = drive?.write_bps.value ?? null;
+      const r = snapshot?.drives[0]?.read_bps.value ?? null;
+      const w = snapshot?.drives[0]?.write_bps.value ?? null;
       const hasAny = r !== null || w !== null;
       return {
-        label: 'R/W',
+        label: settings.language === 'fa' ? 'کل دیسک‌ها' : 'SYS R/W',
         valueText: hasAny
           ? `${formatCompactSpeed(r, 'bytes_per_sec')}/${formatCompactSpeed(w, 'bytes_per_sec')}`
           : 'N/A',
         percent: null,
         secondary: null,
-        availability: drive?.read_bps.availability ?? 'unavailable',
+        availability: snapshot?.drives[0]?.read_bps.availability ?? 'unavailable',
         icon: <HardDrive size={iconSize} />,
         color,
         supportsRing: false,
@@ -279,7 +269,11 @@ function resolveMetric(
       return {
         label: 'FAN',
         valueText:
-          rpm !== null ? `${Math.round(rpm)}` : gpuFanPct !== null ? `${Math.round(gpuFanPct)}%` : 'N/A',
+          rpm !== null
+            ? `${Math.round(rpm)}`
+            : gpuFanPct !== null
+              ? `${Math.round(gpuFanPct)}%`
+              : 'N/A',
         percent: null,
         secondary: null,
         availability:
@@ -294,7 +288,7 @@ function resolveMetric(
     case 'fps': {
       const val = snapshot?.system.fps?.value ?? null;
       return {
-        label: 'FPS',
+        label: snapshot?.system.fps?.source === 'dxgi' ? 'DESK FPS' : 'FPS',
         valueText: val !== null ? `${Math.round(val)}` : 'N/A',
         percent: null,
         secondary: null,
@@ -307,8 +301,7 @@ function resolveMetric(
     case 'power_usage': {
       const cpuW = snapshot?.cpu.power_watts.value ?? null;
       const gpuW = gpu?.power_watts.value ?? null;
-      const total =
-        cpuW !== null || gpuW !== null ? (cpuW ?? 0) + (gpuW ?? 0) : null;
+      const total = cpuW !== null || gpuW !== null ? (cpuW ?? 0) + (gpuW ?? 0) : null;
       return {
         label: 'PWR',
         valueText: formatPowerWatts(total),
@@ -328,20 +321,12 @@ export const WidgetRenderer = memo(function WidgetRenderer({
   settings,
   snapshot,
   vertical,
-  ramCleanState,
-  onCleanRam,
   onNetWidgetHover,
 }: WidgetRendererProps) {
-  const { t } = useI18n();
   const metric = resolveMetric(item, settings, snapshot);
   const fontSize = Math.max(9, Math.min(16, settings.appearance.font_size));
-  const isRamInteractive = item.widget_type === 'ram_usage' && Boolean(onCleanRam);
   const netDirection: NetworkPopoverDirection | null =
-    item.widget_type === 'net_down'
-      ? 'download'
-      : item.widget_type === 'net_up'
-        ? 'upload'
-        : null;
+    item.widget_type === 'net_down' ? 'download' : item.widget_type === 'net_up' ? 'upload' : null;
   const netHoverProps =
     netDirection && onNetWidgetHover
       ? {
@@ -349,67 +334,13 @@ export const WidgetRenderer = memo(function WidgetRenderer({
           onMouseLeave: () => onNetWidgetHover(null),
         }
       : {};
-  const isCleaning = isRamInteractive && Boolean(ramCleanState?.cleaning);
-  const isCooldown = isRamInteractive && Boolean(ramCleanState?.cooldownActive);
-  const lastCleanResult = isRamInteractive ? ramCleanState?.lastResult ?? null : null;
-
-  const feedbackText = isCleaning
-    ? t.ramClean.cleaningShort
-    : lastCleanResult
-      ? lastCleanResult.freed_bytes >= 1024 * 1024
-        ? `-${formatBytes(lastCleanResult.freed_bytes)}`
-        : t.ramClean.optimized
-      : null;
-
-  const displaySubLabel = feedbackText ?? metric.secondary;
-  const highlightSubLabel = Boolean(feedbackText && !isCleaning);
-
-  const baseTooltip =
+  const tooltip =
     metric.valueText === 'N/A'
       ? `${metric.label}: N/A (${availabilityLabel(metric.availability)})`
       : `${metric.label}: ${metric.valueText}${metric.secondary ? ` · ${metric.secondary}` : ''}`;
 
-  const tooltip = isRamInteractive
-    ? `${baseTooltip} — ${
-        isCleaning
-          ? t.ramClean.cleaning
-          : isCooldown
-            ? t.ramClean.cooldown
-            : t.ramClean.tooltip
-      }`
-    : baseTooltip;
-
-  const wrapInteractive = (content: ReactNode) => {
-    if (!isRamInteractive || !onCleanRam) return content;
-    return (
-      <button
-        type="button"
-        data-testid="ram-clean-trigger"
-        disabled={isCleaning || isCooldown}
-        title={tooltip}
-        aria-label={tooltip}
-        onClick={(e) => {
-          e.stopPropagation();
-          onCleanRam();
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.stopPropagation();
-          }
-        }}
-        className={`rounded-[var(--radius-inner)] border-0 bg-transparent p-0 text-left transition-transform focus-visible:outline-2 focus-visible:outline-[var(--accent-ram,var(--accent-cpu))] ${
-          isCleaning || isCooldown
-            ? 'cursor-wait opacity-80'
-            : 'cursor-pointer hover:opacity-90 active:scale-95'
-        }`}
-      >
-        {content}
-      </button>
-    );
-  };
-
   if (item.style === 'ring' && metric.supportsRing) {
-    return wrapInteractive(
+    return (
       <div data-testid={`widget-${item.widget_type}`} data-style="ring" {...netHoverProps}>
         <ProgressRing
           label={item.show_label ? metric.label : ''}
@@ -417,52 +348,41 @@ export const WidgetRenderer = memo(function WidgetRenderer({
           availability={metric.availability}
           color={metric.color}
           icon={item.show_icon ? metric.icon : undefined}
-          subLabel={displaySubLabel}
+          subLabel={metric.secondary}
           size={sizeToRingPx(item.size, vertical)}
-          spinning={isCleaning}
-          highlightSubLabel={highlightSubLabel}
         />
-      </div>,
+      </div>
     );
   }
 
   if (item.style === 'bar' && metric.supportsRing) {
     const barW = item.size === 'sm' ? 44 : item.size === 'lg' ? 76 : 58;
     const pct = metric.percent !== null ? Math.max(0, Math.min(100, metric.percent)) : 0;
-    return wrapInteractive(
+    return (
       <div
         data-testid={`widget-${item.widget_type}`}
         data-style="bar"
-        title={isRamInteractive ? undefined : tooltip}
-        aria-label={isRamInteractive ? undefined : tooltip}
+        title={tooltip}
+        aria-label={tooltip}
         {...netHoverProps}
         className="flex flex-col items-center gap-0.5"
         style={{ width: barW }}
       >
         <div className="flex w-full items-center justify-between gap-1 leading-none">
           <span className="flex items-center gap-0.5 text-[9px] font-medium uppercase text-[var(--text-muted)]">
-            {item.show_icon && (
-              <span
-                className={isCleaning ? 'inline-flex animate-spin' : undefined}
-                style={{ color: metric.color }}
-              >
-                {metric.icon}
-              </span>
-            )}
+            {item.show_icon && <span style={{ color: metric.color }}>{metric.icon}</span>}
             {item.show_label && metric.label}
           </span>
           <span
-            className={`telemetry-value font-semibold ${
-              highlightSubLabel ? 'text-emerald-400' : 'text-[var(--text-primary)]'
-            }`}
+            className={`telemetry-value font-semibold text-[var(--text-primary)]`}
             style={{ fontSize }}
           >
-            {feedbackText ?? metric.valueText}
+            {metric.valueText}
           </span>
         </div>
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.12]">
           <div
-            className={`h-full rounded-full ${isCleaning ? 'animate-pulse' : ''}`}
+            className={`h-full rounded-full `}
             style={{
               width: `${metric.percent !== null ? pct : 0}%`,
               backgroundColor: metric.color,
@@ -471,17 +391,17 @@ export const WidgetRenderer = memo(function WidgetRenderer({
             }}
           />
         </div>
-      </div>,
+      </div>
     );
   }
 
   // Compact value chip
-  return wrapInteractive(
+  return (
     <div
       data-testid={`widget-${item.widget_type}`}
       data-style="value"
-      title={isRamInteractive ? undefined : tooltip}
-      aria-label={isRamInteractive ? undefined : tooltip}
+      title={tooltip}
+      aria-label={tooltip}
       {...netHoverProps}
       className={`flex items-center gap-1 leading-none ${vertical ? 'flex-col' : 'flex-row'}`}
     >
@@ -489,31 +409,18 @@ export const WidgetRenderer = memo(function WidgetRenderer({
         className="flex items-center gap-0.5 font-medium uppercase tracking-wider text-[var(--text-muted)]"
         style={{ fontSize: Math.max(8, fontSize - 2) }}
       >
-        {item.show_icon && (
-          <span
-            className={isCleaning ? 'inline-flex animate-spin' : undefined}
-            style={{ color: metric.color }}
-          >
-            {metric.icon}
-          </span>
-        )}
+        {item.show_icon && <span style={{ color: metric.color }}>{metric.icon}</span>}
         {item.show_label && metric.label}
       </span>
       <span
-        className={`telemetry-value font-semibold ${
-          highlightSubLabel ? 'text-emerald-400' : 'text-[var(--text-primary)]'
-        }`}
+        className={`telemetry-value font-semibold text-[var(--text-primary)]`}
         style={{
           fontSize,
-          color: highlightSubLabel
-            ? undefined
-            : metric.valueText === 'N/A'
-              ? 'var(--text-muted)'
-              : undefined,
+          color: metric.valueText === 'N/A' ? 'var(--text-muted)' : undefined,
         }}
       >
-        {feedbackText ?? metric.valueText}
+        {metric.valueText}
       </span>
-    </div>,
+    </div>
   );
 });

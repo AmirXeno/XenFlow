@@ -25,7 +25,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
     let reset_pos = MenuItemBuilder::with_id("reset_position", "Reset Position")
         .build(app)
         .map_err(|e| e.to_string())?;
-    let quit = MenuItemBuilder::with_id("quit", "Quit NotchFlow")
+    let quit = MenuItemBuilder::with_id("quit", "Quit FatFlow")
         .build(app)
         .map_err(|e| e.to_string())?;
 
@@ -42,8 +42,8 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-    let mut builder = TrayIconBuilder::with_id("notchflow-tray")
-        .tooltip("NotchFlow — Hardware Monitor")
+    let mut builder = TrayIconBuilder::with_id("notchflow-personal-tray")
+        .tooltip("FatFlow — Hardware Monitor")
         .menu(&menu)
         .on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()));
 
@@ -59,10 +59,15 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
     match id {
         "toggle_visibility" => {
             if let Some(win) = app.get_webview_window("notch") {
+                let manual = &crate::window::fullscreen::MANUAL_HIDE;
                 if win.is_visible().unwrap_or(false) {
+                    manual.store(true,std::sync::atomic::Ordering::SeqCst);
                     let _ = win.hide();
                 } else {
-                    let _ = win.show();
+                    manual.store(false,std::sync::atomic::Ordering::SeqCst);
+                    if !crate::window::fullscreen::is_fullscreen_active() || !crate::window::fullscreen::should_hide_window_on_fullscreen(crate::window::fullscreen::get_fullscreen_behavior()) {
+                        let _ = win.show();
+                    }
                 }
             }
         }

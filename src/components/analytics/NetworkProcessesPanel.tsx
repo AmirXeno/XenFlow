@@ -115,6 +115,12 @@ export function NetworkProcessesPanel({
   const [confirmKillKey, setConfirmKillKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [elevating, setElevating] = useState(false);
+  const [verified,setVerified]=useState(false);
+  const [consent,setConsent]=useState(false);
+  const fa=settings.language==='fa';
+  useEffect(()=>{
+    if(isTauriRuntime()&&!demoMode)void invoke<boolean>('network_monitor_available').then(v=>setVerified(v===true)).catch(()=>setVerified(false));
+  },[demoMode]);
 
   const inFlightRef = useRef(false);
   const confirmTimerRef = useRef<number | null>(null);
@@ -131,7 +137,7 @@ export function NetworkProcessesPanel({
   }, []);
 
   const fetchSnapshot = useCallback(async () => {
-    if (inFlightRef.current) return;
+    if (inFlightRef.current||document.hidden) return;
     inFlightRef.current = true;
     try {
       if (isTauriRuntime()) {
@@ -166,6 +172,7 @@ export function NetworkProcessesPanel({
         });
       }
     } catch (err) {
+      setSnapshot(null);
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
       inFlightRef.current = false;
@@ -184,9 +191,9 @@ export function NetworkProcessesPanel({
   }, [clearConfirm, fetchSnapshot, paused]);
 
   const hasTrafficStats = Boolean(
-    snapshot && (snapshot.elevated || snapshot.etw_active || demoMode),
+    snapshot && snapshot.etw_active,
   );
-  const showAdminBanner = Boolean(snapshot && !snapshot.elevated && !demoMode);
+  const showAdminBanner = Boolean(snapshot && !demoMode);
 
   const totals = useMemo(() => {
     const procs = snapshot?.processes ?? [];
@@ -247,9 +254,9 @@ export function NetworkProcessesPanel({
   const handleKillClick = useCallback(
     async (entry: NetworkProcessEntry) => {
       if (entry.is_protected || actionBusyKey) return;
-      if (confirmKillKey !== entry.app_key) {
+      if (confirmKillKey !== entry.app_key+':'+entry.pids.join(',')) {
         clearConfirm();
-        setConfirmKillKey(entry.app_key);
+        setConfirmKillKey(entry.app_key+':'+entry.pids.join(','));
         confirmTimerRef.current = window.setTimeout(() => {
           setConfirmKillKey(null);
           confirmTimerRef.current = null;
@@ -262,7 +269,7 @@ export function NetworkProcessesPanel({
       setActionBusyKey(`kill:${entry.app_key}`);
       try {
         if (isTauriRuntime()) {
-          await invoke<NetworkActionResult>('kill_network_process', {
+          await invoke<NetworkActionResult>('kill_network_process', {pids:entry.pids,
             appKey: entry.app_key,
           });
         } else {
@@ -327,19 +334,14 @@ export function NetworkProcessesPanel({
     [actionBusyKey, fetchSnapshot],
   );
 
-  const handleRelaunchAdmin = useCallback(async () => {
-    if (elevating) return;
-    setElevating(true);
-    setActionError(null);
-    try {
-      if (isTauriRuntime()) {
-        await invoke('relaunch_as_admin');
-      }
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
-      setElevating(false);
-    }
-  }, [elevating]);
+  async function toggleMonitor(){
+    if(!verified || elevating) return;
+    if(!snapshot?.monitor_running&&!consent){setConsent(true);return}
+    setConsent(false);setElevating(true);
+    try{await invoke('set_network_monitor',{enabled:!snapshot?.monitor_running});await fetchSnapshot()}
+    catch(e){setActionError(String(e))}
+    finally{setElevating(false)}
+  }
 
   return (
     <div
@@ -396,18 +398,10 @@ export function NetworkProcessesPanel({
         >
           <div className="flex items-center gap-2 text-xs text-[var(--ws-amber-text)]">
             <ShieldAlert size={16} className="shrink-0" />
-            <span>{t.netProcesses.adminBanner}</span>
+            <span>{!verified?(fa?'شمارش سوکت‌ها فعال است. سنجش ترافیک هر برنامه به نسخهٔ امضاشده نیاز دارد.':'Showing socket counts. Per-app bandwidth requires a verified monitoring package.'):snapshot?.monitor_running?(fa?'پایش تمام رابط‌ها':'Monitoring all adapters'):fa?'پایش فقط‌خواندنی با تأیید ویندوز، شمارنده‌های شبکهٔ همهٔ برنامه‌ها را تا یک ساعت می‌خواند.':'Windows will ask permission to collect system-wide per-app byte counts for up to one hour. Closing all network views stops collection.'}</span>
           </div>
-          <button
-            type="button"
-            data-testid="analytics-net-relaunch-admin-btn"
-            disabled={elevating}
-            onClick={handleRelaunchAdmin}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-400/20 px-3 py-1.5 text-xs font-semibold text-amber-100 transition-colors hover:bg-amber-400/30 disabled:opacity-60"
-          >
-            {elevating ? <Loader2 size={12} className="animate-spin" /> : <ShieldAlert size={12} />}
-            <span>{t.netProcesses.relaunchAdmin}</span>
-          </button>
+          <button type="button" className="nf-action" data-testid="monitor-button" disabled={!verified||elevating} onClick={()=>void toggleMonitor()}>{snapshot?.monitor_running?(fa?'توقف':'Stop monitoring'):consent?(fa?'تأیید':'Confirm and continue'):(fa?'پایش برنامه‌ها':'Enable app rates')}</button>
+          {consent&&<button className="nf-action" onClick={()=>setConsent(false)}>{fa?'لغو':'Cancel'}</button>}
         </div>
       )}
 
@@ -568,7 +562,7 @@ export function NetworkProcessesPanel({
                       ? Math.min(100, Math.round((entry.total_upload_bytes / totals.maxUp) * 100))
                       : 0;
 
-                  const isConfirming = confirmKillKey === entry.app_key;
+                  const isConfirming = confirmKillKey === entry.app_key+':'+entry.pids.join(',');
                   const isKilling = actionBusyKey === `kill:${entry.app_key}`;
                   const isBlocking = actionBusyKey === `block:${entry.app_key}`;
                   const isUnblocking = actionBusyKey === `unblock:${entry.app_key}`;
@@ -692,8 +686,8 @@ export function NetworkProcessesPanel({
                           <button
                             type="button"
                             data-testid={`analytics-net-unblock-${entry.exe_name.toLowerCase()}`}
-                            disabled={isUnblocking}
-                            onClick={() => handleUnblockClick(entry)}
+                            disabled={isUnblocking||(!demoMode&&!snapshot?.elevated)}
+                            onClick={() => {if(window.confirm((fa?"رفع مسدودی ":"Unblock ")+entry.display_name+" · "+entry.exe_path+"?"))void handleUnblockClick(entry)}}
                             className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-3 py-1 text-[11px] font-semibold text-[var(--ws-emerald-text)] transition-colors hover:bg-emerald-500/30 disabled:opacity-60"
                           >
                             {isUnblocking ? (
@@ -716,7 +710,7 @@ export function NetworkProcessesPanel({
                                     ? t.netProcesses.adminRequiredTooltip
                                     : t.netProcesses.disconnectTooltip
                               }
-                              onClick={() => handleDisconnectClick(entry)}
+                              onClick={() => {if(window.confirm((fa?"قطع اتصال ":"Disconnect ")+entry.display_name+" · "+entry.exe_path+"?"))void handleDisconnectClick(entry)}}
                               className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--ws-amber-text)] transition-colors hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:border-[var(--ws-border)] disabled:bg-[var(--ws-control-bg)] disabled:text-[var(--ws-text-muted)] disabled:opacity-50"
                             >
                               {isBlocking ? (

@@ -2,7 +2,7 @@
 #[cfg(windows)]
 const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg(windows)]
-const VALUE_NAME: &str = "NotchFlow";
+const VALUE_NAME: &str = if cfg!(debug_assertions) { "NotchFlowPersonalDev" } else { "NotchFlowPersonal" };
 
 // ===== CORE LOGIC =====
 #[cfg(windows)]

@@ -22,7 +22,7 @@ const TEST_ALERT: AlertEvent = {
   current_value: 94.0,
   threshold: 92.0,
   unit: '°C',
-  title: 'NotchFlow Critical: CPU Temperature',
+  title: 'FatFlow Critical: CPU Temperature',
   message: 'CPU Temperature reached 94.0°C (threshold 92.0°C).',
   temp_expand_notch: true,
   duration_secs: 6,
@@ -151,7 +151,7 @@ describe('AlertsTab & Notch Alert Banner', () => {
     );
 
     const banner = screen.getByTestId('notch-alert-banner');
-    expect(within(banner).getByText(/NotchFlow Critical: CPU Temperature/)).toBeInTheDocument();
+    expect(within(banner).getByText(/FatFlow Critical: CPU Temperature/)).toBeInTheDocument();
     fireEvent.click(within(banner).getByRole('button', { name: /Dismiss/i }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
@@ -165,7 +165,7 @@ describe('ProfilesTab', () => {
 
     // Export Gaming JSON
     fireEvent.click(screen.getByRole('button', { name: /Export JSON Gaming/i }));
-    const textarea = screen.getByPlaceholderText(/Paste exported NotchFlow/i) as HTMLTextAreaElement;
+    const textarea = screen.getByPlaceholderText(/Paste exported FatFlow/i) as HTMLTextAreaElement;
     await waitFor(() => {
       expect(textarea.value).toContain('"schema_version": 1');
     });

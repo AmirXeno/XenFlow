@@ -2,9 +2,7 @@
 use crate::alerts::notifier;
 use crate::alerts::types::{AlertEvent, AlertMetric, AlertSeverity};
 use crate::logging;
-use crate::sensors::net_processes::{
-    self, NetworkActionResult, NetworkProcessSnapshot,
-};
+use crate::sensors::net_processes::{NetworkActionResult, NetworkProcessSnapshot};
 use crate::sensors::ram_cleaner::{
     clean_ram_demo, execute_ram_clean, RamCleanResult, RamCleanTrigger,
 };
@@ -22,22 +20,35 @@ use std::sync::Arc;
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, State};
 
+fn require_studio(label: &str) -> Result<(), String> {
+    if label == "studio" {
+        Ok(())
+    } else {
+        Err("Use Studio to perform this action".into())
+    }
+}
+
+#[test]
+fn notch_cannot_perform_maintenance() {
+    assert!(require_studio("notch").is_err());
+    assert!(require_studio("studio").is_ok());
+}
+
 // ===== CORE LOGIC =====
 #[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
-    let guard = state
-        .settings
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let guard = state.settings.lock().unwrap_or_else(|e| e.into_inner());
     Ok(guard.clone())
 }
 
 #[tauri::command]
 pub fn update_settings(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     mut settings: AppSettings,
 ) -> Result<AppSettings, String> {
+    require_studio(window.label())?;
     settings.validate_and_clamp()?;
 
     let prev_autostart = get_settings_snapshot(&state).start_with_windows;
@@ -162,21 +173,26 @@ pub async fn get_network_processes(
 
 #[tauri::command]
 pub async fn kill_network_process(
+    pids: Vec<u32>,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     app_key: String,
 ) -> Result<NetworkActionResult, String> {
+    require_studio(window.label())?;
     let demo_mode = get_settings_snapshot(&state).demo_mode;
     let manager = Arc::clone(&state.net_processes);
-    tokio::task::spawn_blocking(move || manager.kill_app(&app_key, demo_mode))
+    tokio::task::spawn_blocking(move || manager.kill_app(&app_key, demo_mode, &pids))
         .await
         .map_err(|e| format!("Kill process task failed: {e}"))?
 }
 
 #[tauri::command]
 pub async fn disconnect_network_process(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     app_key: String,
 ) -> Result<NetworkActionResult, String> {
+    require_studio(window.label())?;
     let demo_mode = get_settings_snapshot(&state).demo_mode;
     let manager = Arc::clone(&state.net_processes);
     tokio::task::spawn_blocking(move || manager.disconnect_app(&app_key, demo_mode))
@@ -186,9 +202,11 @@ pub async fn disconnect_network_process(
 
 #[tauri::command]
 pub async fn unblock_network_process(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     app_key: String,
 ) -> Result<NetworkActionResult, String> {
+    require_studio(window.label())?;
     let demo_mode = get_settings_snapshot(&state).demo_mode;
     let manager = Arc::clone(&state.net_processes);
     tokio::task::spawn_blocking(move || manager.unblock_app(&app_key, demo_mode))
@@ -197,15 +215,36 @@ pub async fn unblock_network_process(
 }
 
 #[tauri::command]
-pub fn relaunch_as_admin(app: AppHandle) -> Result<(), String> {
-    net_processes::relaunch_as_admin()?;
-    app.exit(0);
-    Ok(())
+pub async fn set_network_monitor(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    require_studio(window.label())?;
+    if get_settings_snapshot(&state).demo_mode {
+        return Err("Unavailable in demo mode".into());
+    }
+    let manager = Arc::clone(&state.net_processes);
+    tokio::task::spawn_blocking(move || {
+        let mut monitor = manager.monitor.lock().map_err(|e| e.to_string())?;
+        if enabled {
+            monitor.start()
+        } else {
+            monitor.stop();
+            Ok(())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub fn network_monitor_available() -> bool {
+    notchflow_monitor::available()
 }
 
 #[tauri::command]
-pub async fn open_studio(app: AppHandle) -> Result<(), String> {
-    studio::open_studio(&app)
+pub async fn open_studio(app: AppHandle, tab: Option<String>) -> Result<(), String> {
+    studio::open_studio_tab(&app, tab.as_deref())
 }
 
 #[tauri::command]
@@ -325,7 +364,7 @@ pub async fn get_analytics_history(
             .collect()
     };
 
-    let points = if cfg.demo_mode {
+    let mut points = if cfg.demo_mode {
         ring_points
     } else {
         let db_points = state.db.query_history_range(since, bucket, 360)?;
@@ -342,6 +381,22 @@ pub async fn get_analytics_history(
         merged.into_values().collect()
     };
 
+    if let Some(snapshot) = state.latest_snapshot.read().await.as_ref() {
+        let gpu_id = snapshot
+            .gpus
+            .get(cfg.selected_gpu_index)
+            .map(|g| format!("{}:{}", g.index, g.name));
+        for p in &mut points {
+            if p.network_id.is_none() || p.network_id != snapshot.active_network_id {
+                p.net_down_bps = None;
+                p.net_up_bps = None;
+            }
+            if p.gpu_id.is_none() || p.gpu_id != gpu_id {
+                p.gpu_pct = None;
+                p.gpu_temp_c = None;
+            }
+        }
+    }
     let summary = compute_history_summary(&points);
     Ok(AnalyticsPayload {
         range,
@@ -446,16 +501,17 @@ pub fn export_profile_json(state: State<'_, AppState>, id: String) -> Result<Str
 
 #[tauri::command]
 pub fn import_profile_json(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     raw_json: String,
 ) -> Result<NotchProfile, String> {
+    require_studio(window.label())?;
     let mut profile = profiles::import_profile_json(&raw_json)?;
-    if let Some(existing) = state.db.get_profile(&profile.id)? {
-        if existing.is_builtin {
-            profile.id = format!("{}-imported-{}", profile.id, Utc::now().timestamp());
-        }
-    }
+    let suffix = Utc::now().timestamp_micros();
+    profile.id = format!("imported-{suffix}");
+    profile.layout.id = format!("layout-{suffix}");
+    profile.layout.is_builtin = false;
     profile.validate_and_clamp()?;
     state.db.save_profile(&profile)?;
     if let Ok(list) = state.db.list_profiles() {
@@ -511,15 +567,14 @@ pub async fn trigger_test_alert(
 
 #[tauri::command]
 pub async fn clean_ram(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<RamCleanResult, String> {
+    require_studio(window.label())?;
     let cfg = get_settings_snapshot(&state);
     {
-        let mut cleaner = state
-            .ram_cleaner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut cleaner = state.ram_cleaner.lock().unwrap_or_else(|e| e.into_inner());
         cleaner.try_begin(
             RamCleanTrigger::Manual,
             Instant::now(),

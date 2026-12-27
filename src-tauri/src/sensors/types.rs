@@ -118,6 +118,7 @@ pub struct GpuMetrics {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkInterfaceMetrics {
+    pub id: String,
     pub name: String,
     pub interface_type: String,
     pub connected: bool,
@@ -161,6 +162,10 @@ pub struct SystemInfoMetrics {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HistoryPoint {
+    #[serde(default)]
+    pub network_id: Option<String>,
+    #[serde(default)]
+    pub gpu_id: Option<String>,
     pub timestamp_ms: i64,
     pub cpu_pct: Option<f64>,
     pub ram_pct: Option<f64>,
@@ -173,6 +178,9 @@ pub struct HistoryPoint {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HardwareSnapshot {
+    pub active_network_id: Option<String>,
+    pub probe_method: Option<String>,
+    pub probe_target: Option<String>,
     pub timestamp_ms: i64,
     pub demo_mode: bool,
     pub lhm_connected: bool,

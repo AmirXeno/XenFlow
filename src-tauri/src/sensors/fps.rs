@@ -9,6 +9,7 @@ const STALE_AFTER_SECS: f64 = 3.5;
 const ACTIVE_SPAN_MIN_SECS: f64 = 0.15;
 const MAX_FPS_CLAMP: f64 = 1000.0;
 
+#[cfg(test)]
 pub fn compute_fps(prev_frames: u64, curr_frames: u64, elapsed_secs: f64) -> Option<f64> {
     if !elapsed_secs.is_finite() || elapsed_secs <= 0.05 || curr_frames < prev_frames {
         return None;
@@ -194,7 +195,7 @@ mod windows_impl {
     use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-    const SESSION_NAME: &str = "NotchFlowFpsTrace";
+    const SESSION_NAME: &str = if cfg!(debug_assertions) { "NFPersonalDevFPS" } else { "NFPersonalFPS" };
 
     // Microsoft-Windows-DXGI {CA11C036-0102-4A2D-A6AD-F03CFED5D3C9}
     const DXGI_PROVIDER: GUID = GUID::from_u128(0xca11c036_0102_4a2d_a6ad_f03cfed5d3c9);
@@ -452,8 +453,7 @@ mod windows_impl {
         let mut session_wide: Vec<u16> = SESSION_NAME.encode_utf16().chain(Some(0)).collect();
         let ctx_ptr = Arc::into_raw(state) as *mut c_void;
 
-        let mut logfile = EVENT_TRACE_LOGFILEW::default();
-        logfile.LoggerName = PWSTR(session_wide.as_mut_ptr());
+        let mut logfile = EVENT_TRACE_LOGFILEW{LoggerName:PWSTR(session_wide.as_mut_ptr()),..Default::default()};
         logfile.Anonymous1.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME
             | PROCESS_TRACE_MODE_EVENT_RECORD
             | PROCESS_TRACE_MODE_RAW_TIMESTAMP;

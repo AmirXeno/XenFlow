@@ -51,7 +51,7 @@ $b = [System.Security.SecurityElement]::Escape($env:NF_TOAST_BODY)
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
 $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('NotchFlow').Show($toast)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('NotchFlow Personal').Show($toast)
 "#;
 
     let _ = Command::new("powershell.exe")

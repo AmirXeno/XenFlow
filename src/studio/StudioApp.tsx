@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { BarChart3, Check, Layers, Palette, Sliders } from 'lucide-react';
+import { BarChart3, ScanLine, Check, Layers, Palette, Sliders } from 'lucide-react';
 import {
   DEFAULT_LAYOUTS,
   DEFAULT_PROFILES,
@@ -16,15 +16,16 @@ import {
 import { isTauriRuntime } from '../lib/format';
 import { I18nProvider, useI18n } from '../i18n';
 import { TopPillNav, type TopNavItem } from '../components/ui/TopPillNav';
-import { CarbonAnalyticsView } from '../components/carbon/CarbonAnalyticsView';
-import { CarbonShell } from '../components/carbon/CarbonShell';
-import { AnalyticsTab } from './AnalyticsTab';
-import { DesignPage } from './DesignPage';
-import { SystemPage } from './SystemPage';
+import { isMetric, type Metric } from '../lib/telemetry';
+import { InspectPage } from './InspectPage';
+const AnalyticsTab = lazy(() => import('./AnalyticsTab').then((m) => ({ default: m.AnalyticsTab })));
+const DesignPage = lazy(() => import('./DesignPage').then((m) => ({ default: m.DesignPage })));
+const SystemPage = lazy(() => import('./SystemPage').then((m) => ({ default: m.SystemPage })));
 
-type StudioPage = 'analytics' | 'design' | 'system';
+type StudioPage = 'inspect' | 'analytics' | 'design' | 'system';
 
 function normalizePage(raw: string | null | undefined): StudioPage {
+  if (isMetric(raw) || raw === 'inspect') return 'inspect';
   switch (raw) {
     case 'design':
     case 'layout':
@@ -98,9 +99,24 @@ function StudioContent({
   const { t, dir } = useI18n();
   const [page, setPage] = useState<StudioPage>(readInitialPage);
 
+  const [metric, setMetric] = useState<Metric>(() => {
+    const m = new URLSearchParams(location.search).get('tab');
+    return isMetric(m) ? m : 'cpu';
+  });
+  const inspect = (m: Metric) => {
+    setMetric(m);
+    setPage('inspect');
+  };
+  useEffect(() => {
+    const pause = () => document.documentElement.toggleAttribute('data-paused', document.hidden);
+    pause();
+    document.addEventListener('visibilitychange', pause);
+    return () => document.removeEventListener('visibilitychange', pause);
+  }, []);
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const unlistenNav = listen<string>('studio://navigate', (ev) => {
+      if (isMetric(ev.payload)) setMetric(ev.payload);
       setPage(normalizePage(ev.payload));
     });
     return () => {
@@ -117,6 +133,7 @@ function StudioContent({
 
   const navItems: TopNavItem<StudioPage>[] = [
     { id: 'analytics', label: t.tabs.analytics, icon: BarChart3 },
+    { id: 'inspect', label: settings.language === 'fa' ? 'بررسی' : 'Inspect', icon: ScanLine },
     { id: 'design', label: t.tabs.design, icon: Palette },
     { id: 'system', label: t.tabs.system, icon: Sliders },
   ];
@@ -157,35 +174,11 @@ function StudioContent({
     />
   );
 
-  if (skin === 'carbon') {
-    return (
-      <CarbonShell
-        page={page}
-        onSelectPage={setPage}
-        settings={settings}
-        snapshot={snapshot}
-        effectiveTheme={effectiveTheme}
-        statusMsg={statusMsg}
-        onToggleSkin={(next) => patch({ studio_skin: next })}
-        onToggleTheme={(next) => patch({ studio_theme: next })}
-        onToggleLanguage={(lang) => patch({ language: lang })}
-      >
-        {page === 'analytics' && (
-          <CarbonAnalyticsView
-            settings={settings}
-            snapshot={snapshot}
-            onPatch={patch}
-            onApplyProfile={onApplyProfile}
-          />
-        )}
-        {page === 'design' && designContent}
-        {page === 'system' && systemContent}
-      </CarbonShell>
-    );
-  }
-
   return (
-    <div dir={dir} className={`${effectiveTheme} ws-shell flex flex-col lg:h-screen lg:overflow-hidden`}>
+    <div
+      dir={dir}
+      className={`${effectiveTheme} skin-${skin} ws-shell flex flex-col lg:h-screen lg:overflow-hidden`}
+    >
       <TopPillNav
         brandTitle={t.studioTitle}
         brandSubtitle={t.studio.subtitle}
@@ -209,36 +202,54 @@ function StudioContent({
               >
                 {statusMsg.kind === 'ok' && <Check size={12} />}
                 {statusMsg.text}
+                {statusMsg.kind === 'err' && (
+                  <button type="button" onClick={() => location.reload()}>
+                    {settings.language === 'fa' ? 'تلاش دوباره' : 'Retry'}
+                  </button>
+                )}
               </span>
             )}
             <button
               type="button"
               data-testid="skin-switcher-btn"
-              onClick={() => patch({ studio_skin: 'carbon' })}
+              onClick={() => patch({ studio_skin: skin === 'carbon' ? 'syntrix' : 'carbon' })}
               title={t.carbon.switchSkin}
               className="ws-pill-btn inline-flex min-h-[36px] items-center gap-1.5 border border-[var(--ws-border)] bg-[var(--ws-control-bg)] px-3 text-xs font-semibold text-[var(--ws-text-primary)]"
             >
               <Layers size={13} />
-              <span>{t.carbon.skinCarbon}</span>
+              <span>{skin === 'carbon' ? 'Syntrix' : t.carbon.skinCarbon}</span>
             </button>
           </div>
         }
       />
 
-      {/* Full-width zero-scroll 3-page workspace */}
       <main className="mx-auto flex min-h-0 w-full max-w-[1720px] flex-1 flex-col px-4 pb-3.5 lg:px-5">
-        {page === 'analytics' && (
-          <AnalyticsTab
-            settings={settings}
-            snapshot={snapshot}
-            recentAlerts={recentAlerts}
-            onUpdateSettings={onSave}
-          />
-        )}
+        <Suspense fallback={<p role="status">{t.loading}</p>}>
+          {page === 'inspect' && (
+            <InspectPage
+              key={metric}
+              settings={settings}
+              snapshot={snapshot}
+              metric={metric}
+              select={setMetric}
+              patch={patch}
+              configure={() => setPage('system')}
+            />
+          )}
+          {page === 'analytics' && (
+            <AnalyticsTab
+              settings={settings}
+              snapshot={snapshot}
+              recentAlerts={recentAlerts}
+              onInspect={inspect}
+              onUpdateSettings={onSave}
+            />
+          )}
 
-        {page === 'design' && designContent}
+          {page === 'design' && designContent}
 
-        {page === 'system' && systemContent}
+          {page === 'system' && systemContent}
+        </Suspense>
       </main>
     </div>
   );
@@ -246,6 +257,7 @@ function StudioContent({
 
 export function StudioApp() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [loaded, setLoaded] = useState(!isTauriRuntime());
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [snapshot, setSnapshot] = useState<HardwareSnapshot | null>(null);
   const [layouts, setLayouts] = useState<NotchLayout[]>(DEFAULT_LAYOUTS);
@@ -260,26 +272,33 @@ export function StudioApp() {
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    Promise.all([
-      invoke<AppSettings>('get_settings'),
-      invoke<MonitorInfo[]>('get_monitors'),
-      invoke<HardwareSnapshot | null>('get_snapshot'),
-      invoke<NotchLayout[]>('list_layouts'),
-      invoke<NotchProfile[]>('list_profiles'),
-      invoke<AlertEvent[]>('get_recent_alerts'),
-    ])
-      .then(([s, m, snap, list, profs, alerts]) => {
-        setSettings(s);
-        setMonitors(m);
-        if (snap) setSnapshot(snap);
-        if (list && list.length > 0) setLayouts(list);
-        if (profs && profs.length > 0) setProfiles(profs);
-        if (alerts) setRecentAlerts(alerts);
-      })
-      .catch(() => {});
+    let active = true;
+    function load<T>(name: string, apply: (v: T) => void) {
+      invoke<T>(name)
+        .then((value) => {
+          if (active && value != null) apply(value);
+        })
+        .catch(() => {
+          if (active) setStatusMsg({ kind: 'err', text: name });
+        });
+    }
+    load<AppSettings>('get_settings', (value) => {
+      setSettings(value);
+      setLoaded(true);
+    });
+    load<HardwareSnapshot>('get_snapshot', setSnapshot);
+    load<MonitorInfo[]>('get_monitors', setMonitors);
+    load<NotchLayout[]>('list_layouts', (v) => {
+      if (v.length) setLayouts(v);
+    });
+    load<NotchProfile[]>('list_profiles', (v) => {
+      if (v.length) setProfiles(v);
+    });
+    load<AlertEvent[]>('get_recent_alerts', setRecentAlerts);
 
     const unlistenCfg = listen<AppSettings>('settings://updated', (ev) => {
       setSettings(ev.payload);
+      setLoaded(true);
     });
     const unlistenSnap = listen<HardwareSnapshot>('hardware://snapshot', (ev) => {
       setSnapshot(ev.payload);
@@ -294,6 +313,7 @@ export function StudioApp() {
       setRecentAlerts((prev) => [ev.payload, ...prev].slice(0, 50));
     });
     return () => {
+      active = false;
       unlistenCfg.then((fn) => fn());
       unlistenSnap.then((fn) => fn());
       unlistenLayouts.then((fn) => fn());
@@ -311,6 +331,9 @@ export function StudioApp() {
         setSettings(saved);
         flashSaved(saved.language);
       } catch (err) {
+        void invoke<AppSettings>('get_settings')
+          .then(setSettings)
+          .catch(() => {});
         setStatusMsg({
           kind: 'err',
           text: err instanceof Error ? err.message : String(err),
@@ -477,6 +500,18 @@ export function StudioApp() {
     }
   }, []);
 
+  if (!loaded)
+    return (
+      <div className="dark ws-shell p-8" role="status">
+        {statusMsg?.kind === 'err' ? (
+          <button className="nf-action" onClick={() => location.reload()}>
+            Retry loading settings · تلاش دوباره
+          </button>
+        ) : (
+          'Loading…'
+        )}
+      </div>
+    );
   return (
     <I18nProvider language={settings.language} applyDocumentDir>
       <StudioContent

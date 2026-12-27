@@ -172,7 +172,7 @@ describe('ExpandedDashboard states', () => {
     );
     expect(screen.getByTestId('expanded-dashboard')).toBeInTheDocument();
     expect(screen.getByText('Intel UHD Graphics')).toBeInTheDocument();
-    expect(screen.getByText('21ms')).toBeInTheDocument();
+    expect(screen.getByText('21 ms')).toBeInTheDocument();
     expect(screen.getByText(/-18\.4 W · 42\.0\/50 Wh/)).toBeInTheDocument();
     expect(screen.getAllByText('N/A').length).toBeGreaterThan(0);
   });
@@ -185,6 +185,6 @@ describe('StudioApp bilingual RTL switching', () => {
     fireEvent.click(faBtn);
     expect(document.documentElement.dir).toBe('rtl');
     expect(document.documentElement.lang).toBe('fa');
-    expect(screen.getByText('استودیو NotchFlow')).toBeInTheDocument();
+    expect(screen.getByText('استودیو FatFlow')).toBeInTheDocument();
   });
 });

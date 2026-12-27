@@ -92,7 +92,7 @@ impl AlertEvaluator {
                 AlertSeverity::Critical => "Critical",
             };
             let unit = rule.metric.unit();
-            let title = format!("NotchFlow {sev_label}: {}", rule.metric.label());
+            let title = format!("FatFlow {sev_label}: {}", rule.metric.label());
             let message = if rule.metric.is_lower_worse() {
                 format!(
                     "{} dropped to {:.1}{unit} (threshold {:.1}{unit}).",
@@ -140,29 +140,26 @@ fn read_metric_value(
         AlertMetric::GpuTemp => snapshot
             .gpus
             .get(selected_gpu)
-            .or_else(|| snapshot.gpus.first())
             .and_then(|g| g.temperature_c.value),
         AlertMetric::RamUsage => snapshot.ram.utilization.value,
         AlertMetric::GpuUsage => snapshot
             .gpus
             .get(selected_gpu)
-            .or_else(|| snapshot.gpus.first())
             .and_then(|g| g.utilization.value),
         AlertMetric::DiskLowSpace => {
-            let drive = selected_drive
-                .and_then(|m| snapshot.drives.iter().find(|d| d.mount_point == m))
-                .or_else(|| snapshot.drives.first())?;
+            let drive = match selected_drive{
+                Some(m)=>snapshot.drives.iter().find(|d|d.mount_point==m),
+                None=>snapshot.drives.first()
+            }?;
             if drive.total_bytes == 0 {
                 return None;
             }
             Some((drive.free_bytes as f64 / drive.total_bytes as f64) * 100.0)
         }
         AlertMetric::NetSpeed => {
-            let net = selected_net
-                .and_then(|n| snapshot.network_interfaces.iter().find(|i| i.name == n))
-                .or_else(|| snapshot.network_interfaces.first())?;
-            let down = net.download_bps.value.unwrap_or(0.0);
-            let up = net.upload_bps.value.unwrap_or(0.0);
+            let net = crate::sensors::network::selected(&snapshot.network_interfaces, selected_net)?;
+            let down = net.download_bps.value?;
+            let up = net.upload_bps.value?;
             Some((down + up) / (1024.0 * 1024.0))
         }
     }
@@ -189,6 +186,7 @@ mod tests {
         drives[0].used_bytes = 1000 - drives[0].free_bytes;
 
         HardwareSnapshot {
+            active_network_id: None, probe_method: None, probe_target: None,
             timestamp_ms: 1000,
             demo_mode: true,
             lhm_connected: false,

@@ -85,9 +85,7 @@ pub fn compute_history_summary(points: &[HistoryPoint]) -> HistorySummary {
     }
 
     fn max_val(iter: impl Iterator<Item = Option<f64>>) -> Option<f64> {
-        iter.flatten()
-            .filter(|v| v.is_finite())
-            .reduce(f64::max)
+        iter.flatten().filter(|v| v.is_finite()).reduce(f64::max)
     }
 
     HistorySummary {
@@ -188,16 +186,42 @@ CREATE TABLE IF NOT EXISTS network_blocked_apps (
 // ===== CORE LOGIC =====
 pub fn default_db_path() -> PathBuf {
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("NotchFlow").join("notchflow.db")
+    base.join(if cfg!(debug_assertions) {
+        "NotchFlowPersonalDev"
+    } else {
+        "NotchFlowPersonal"
+    })
+    .join("notchflow.db")
 }
 
 impl Database {
     pub fn open_at(path: &Path) -> Result<Self, String> {
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create DB directory: {e}"))?;
         }
         let conn = Connection::open(path).map_err(|e| format!("Failed to open SQLite DB: {e}"))?;
+        let existing:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations')",[],|row|row.get(0)).map_err(|e|e.to_string())?;
+        if existing {
+            let version: i64 = conn
+                .query_row(
+                    "SELECT COALESCE(MAX(version),0) FROM schema_migrations",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if version > 5 {
+                return Err("This database requires a newer NotchFlow Personal build".into());
+            }
+            if version < 5 {
+                let backup = path.with_extension(format!(
+                    "v{version}-{}.backup",
+                    Utc::now().timestamp_micros()
+                ));
+                conn.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])
+                    .map_err(|e| format!("Cannot back up the personal database: {e}"))?;
+            }
+        }
         let db = Self {
             conn: Mutex::new(conn),
         };
@@ -281,6 +305,20 @@ impl Database {
             params![4, now],
         )
         .map_err(|e| format!("Failed to record migration v4: {e}"))?;
+        if !conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=5)",
+                [],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(|e| e.to_string())?
+        {
+            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            tx.execute_batch("ALTER TABLE metric_history ADD COLUMN network_id TEXT; ALTER TABLE metric_history ADD COLUMN gpu_id TEXT;").map_err(|e|e.to_string())?;
+            tx.execute("INSERT INTO schema_migrations VALUES(5,?1)", [now])
+                .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 
@@ -296,7 +334,11 @@ impl Database {
             .map_err(|e| format!("Failed to query settings: {e}"))?;
 
         let mut settings = match raw {
-            Some(json) => serde_json::from_str::<AppSettings>(&json).unwrap_or_default(),
+            Some(json) => serde_json::from_str::<AppSettings>(&json).map_err(|e| {
+                format!(
+                    "Cannot decode personal settings. The original record has been preserved: {e}"
+                )
+            })?,
             None => AppSettings::default(),
         };
 
@@ -334,7 +376,7 @@ impl Database {
             settings.position_offsets.insert(key, offset);
         }
 
-        let _ = settings.validate_and_clamp();
+        settings.validate_and_clamp()?;
         Ok(settings)
     }
 
@@ -399,8 +441,8 @@ impl Database {
             let mut stmt = tx
                 .prepare(
                     "INSERT INTO metric_history
-                     (recorded_at_ms, cpu_pct, ram_pct, gpu_pct, cpu_temp_c, gpu_temp_c, net_down_bps, net_up_bps)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                     (recorded_at_ms, cpu_pct, ram_pct, gpu_pct, cpu_temp_c, gpu_temp_c, net_down_bps, net_up_bps, network_id,gpu_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 )
                 .map_err(|e| format!("Failed to prepare history insert: {e}"))?;
 
@@ -413,7 +455,9 @@ impl Database {
                     p.cpu_temp_c,
                     p.gpu_temp_c,
                     p.net_down_bps,
-                    p.net_up_bps
+                    p.net_up_bps,
+                    p.network_id,
+                    p.gpu_id
                 ])
                 .map_err(|e| format!("Failed to insert history point: {e}"))?;
             }
@@ -428,7 +472,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT recorded_at_ms, cpu_pct, ram_pct, gpu_pct, cpu_temp_c, gpu_temp_c, net_down_bps, net_up_bps
+                "SELECT recorded_at_ms, cpu_pct, ram_pct, gpu_pct, cpu_temp_c, gpu_temp_c, net_down_bps, net_up_bps, network_id,gpu_id
                  FROM metric_history
                  ORDER BY recorded_at_ms DESC
                  LIMIT ?1",
@@ -446,6 +490,8 @@ impl Database {
                     gpu_temp_c: row.get(5)?,
                     net_down_bps: row.get(6)?,
                     net_up_bps: row.get(7)?,
+                    network_id: row.get(8)?,
+                    gpu_id: row.get(9)?,
                 })
             })
             .map_err(|e| format!("Failed to execute history query: {e}"))?;
@@ -469,11 +515,13 @@ impl Database {
                     (recorded_at_ms / ?2) * ?2 AS bucket_ts,
                     AVG(cpu_pct),
                     AVG(ram_pct),
-                    AVG(gpu_pct),
+                    CASE WHEN COUNT(DISTINCT COALESCE(gpu_id,''))=1 THEN AVG(gpu_pct) END,
                     AVG(cpu_temp_c),
-                    AVG(gpu_temp_c),
-                    AVG(net_down_bps),
-                    AVG(net_up_bps)
+                    CASE WHEN COUNT(DISTINCT COALESCE(gpu_id,''))=1 THEN AVG(gpu_temp_c) END,
+                    CASE WHEN COUNT(DISTINCT COALESCE(network_id,''))=1 THEN AVG(net_down_bps) END,
+                    CASE WHEN COUNT(DISTINCT COALESCE(network_id,''))=1 THEN AVG(net_up_bps) END,
+                    CASE WHEN COUNT(DISTINCT COALESCE(network_id,''))=1 THEN MAX(network_id) END,
+                    CASE WHEN COUNT(DISTINCT COALESCE(gpu_id,''))=1 THEN MAX(gpu_id) END
                  FROM metric_history
                  WHERE recorded_at_ms >= ?1
                  GROUP BY bucket_ts
@@ -493,6 +541,8 @@ impl Database {
                     gpu_temp_c: row.get(5)?,
                     net_down_bps: row.get(6)?,
                     net_up_bps: row.get(7)?,
+                    network_id: row.get(8)?,
+                    gpu_id: row.get(9)?,
                 })
             })
             .map_err(|e| format!("Failed to query history range: {e}"))?;
@@ -572,6 +622,7 @@ impl Database {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn clear_blocked_network_apps(&self) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM network_blocked_apps", [])
@@ -740,6 +791,8 @@ mod tests {
         let db = Database::open_in_memory().expect("in-memory db");
         let batch = vec![
             HistoryPoint {
+                network_id: None,
+                gpu_id: None,
                 timestamp_ms: 1000,
                 cpu_pct: Some(25.0),
                 ram_pct: Some(50.0),
@@ -750,6 +803,8 @@ mod tests {
                 net_up_bps: Some(256.0),
             },
             HistoryPoint {
+                network_id: None,
+                gpu_id: None,
                 timestamp_ms: 2000,
                 cpu_pct: Some(40.0),
                 ram_pct: Some(55.0),
@@ -787,7 +842,10 @@ mod tests {
         custom.validate().expect("valid");
         db.save_layout(&custom).expect("save custom");
 
-        let loaded = db.get_layout("gaming-custom").expect("get").expect("exists");
+        let loaded = db
+            .get_layout("gaming-custom")
+            .expect("get")
+            .expect("exists");
         assert_eq!(loaded.name, "Gaming Focus");
 
         assert!(db.delete_layout("default").is_err());
@@ -796,10 +854,91 @@ mod tests {
     }
 
     #[test]
+    fn v4_upgrade_keeps_an_openable_backup() {
+        let folder =
+            std::env::temp_dir().join(format!("nf-test-{}", Utc::now().timestamp_micros()));
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("personal.db");
+        {
+            let conn = Connection::open(&file).unwrap();
+            conn.execute_batch(SCHEMA_VERSION_1).unwrap();
+            conn.execute("INSERT INTO schema_migrations VALUES(4,0)", [])
+                .unwrap();
+        }
+        let upgraded = Database::open_at(&file).unwrap();
+        let backup = std::fs::read_dir(&folder)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|s| s == "backup"))
+            .unwrap();
+        let old = Connection::open(&backup).unwrap();
+        assert_eq!(
+            old.query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            4
+        );
+        drop(old);
+        drop(upgraded);
+        std::fs::remove_file(backup).unwrap();
+        std::fs::remove_file(file).unwrap();
+        let _ = std::fs::remove_dir(folder);
+    }
+    #[test]
+    fn migration_preserves_bad_settings_and_separates_sources() {
+        let db = Database::open_in_memory().unwrap();
+        db.conn.lock().unwrap().execute("INSERT OR REPLACE INTO app_settings (key,value_json,updated_at_ms) VALUES ('main','bad',1)",[]).unwrap();
+        assert!(db.load_settings().is_err());
+        assert_eq!(
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT value_json FROM app_settings WHERE key='main'",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "bad"
+        );
+        let p = HistoryPoint {
+            network_id: Some("eth".into()),
+            gpu_id: Some("a".into()),
+            timestamp_ms: 1200,
+            cpu_pct: Some(2.),
+            ram_pct: None,
+            gpu_pct: Some(4.),
+            cpu_temp_c: None,
+            gpu_temp_c: None,
+            net_down_bps: Some(30.),
+            net_up_bps: Some(30.),
+        };
+        db.insert_history_batch(&[
+            p.clone(),
+            HistoryPoint {
+                timestamp_ms: 1450,
+                network_id: Some("vpn".into()),
+                gpu_id: Some("b".into()),
+                ..p
+            },
+        ])
+        .unwrap();
+        let data = db.query_history_range(0, 1000, 10).unwrap();
+        assert_eq!(data[0].net_down_bps, None);
+        assert_eq!(data[0].gpu_pct, None);
+        assert_eq!(data[0].cpu_pct, Some(2.));
+    }
+
+    #[test]
     fn history_range_aggregation_summary_and_clear() {
         let db = Database::open_in_memory().expect("in-memory db");
         let batch = vec![
             HistoryPoint {
+                network_id: None,
+                gpu_id: None,
                 timestamp_ms: 1000,
                 cpu_pct: Some(20.0),
                 ram_pct: Some(40.0),
@@ -810,6 +949,8 @@ mod tests {
                 net_up_bps: Some(200.0),
             },
             HistoryPoint {
+                network_id: None,
+                gpu_id: None,
                 timestamp_ms: 10_200,
                 cpu_pct: Some(30.0),
                 ram_pct: Some(50.0),
@@ -820,6 +961,8 @@ mod tests {
                 net_up_bps: Some(400.0),
             },
             HistoryPoint {
+                network_id: None,
+                gpu_id: None,
                 timestamp_ms: 10_800,
                 cpu_pct: Some(50.0),
                 ram_pct: Some(60.0),
@@ -850,7 +993,10 @@ mod tests {
         assert_eq!(summary.peak_net_down_bps, Some(4000.0));
 
         assert_eq!(db.clear_history().expect("clear"), 3);
-        assert!(db.query_history_range(0, 1000, 100).expect("empty").is_empty());
+        assert!(db
+            .query_history_range(0, 1000, 100)
+            .expect("empty")
+            .is_empty());
     }
 
     #[test]
@@ -902,7 +1048,10 @@ mod tests {
     #[test]
     fn blocked_network_apps_crud_roundtrip() {
         let db = Database::open_in_memory().expect("in-memory db");
-        assert!(db.list_blocked_network_apps().expect("empty list").is_empty());
+        assert!(db
+            .list_blocked_network_apps()
+            .expect("empty list")
+            .is_empty());
 
         let app1 = BlockedNetworkApp {
             app_key: r"c:\apps\chrome.exe".into(),
@@ -929,13 +1078,15 @@ mod tests {
         let mut updated = app1.clone();
         updated.display_name = "Google Chrome".into();
         updated.blocked_at_ms = 3000;
-        db.upsert_blocked_network_app(&updated).expect("upsert app1");
+        db.upsert_blocked_network_app(&updated)
+            .expect("upsert app1");
 
         let listed_after = db.list_blocked_network_apps().expect("list after upsert");
         assert_eq!(listed_after.len(), 2);
         assert_eq!(listed_after[0].display_name, "Google Chrome");
 
-        db.delete_blocked_network_app(&app2.app_key).expect("delete app2");
+        db.delete_blocked_network_app(&app2.app_key)
+            .expect("delete app2");
         assert_eq!(db.list_blocked_network_apps().unwrap().len(), 1);
 
         db.clear_blocked_network_apps().expect("clear all");

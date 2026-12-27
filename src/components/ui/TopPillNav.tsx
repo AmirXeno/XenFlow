@@ -89,11 +89,11 @@ export function TopPillNav<T extends string>({
               className={`ws-pill-btn inline-flex min-h-[36px] min-w-[36px] items-center justify-center gap-1.5 text-xs font-semibold ${
                 active
                   ? 'bg-[var(--ws-nav-active-bg)] px-3.5 text-[var(--ws-nav-active-fg)] shadow-sm'
-                  : 'w-9 px-0 text-[var(--ws-text-secondary)]'
+                  : 'w-9 xl:w-auto xl:px-3 px-0 text-[var(--ws-text-secondary)]'
               }`}
             >
               <Icon size={15} />
-              {active && <span className="whitespace-nowrap">{item.label}</span>}
+              <span className={active?'whitespace-nowrap':'hidden whitespace-nowrap xl:inline'}>{item.label}</span>
             </button>
           );
         })}

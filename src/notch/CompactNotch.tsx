@@ -1,3 +1,4 @@
+import { metricFor, type Metric } from '../lib/telemetry';
 import { memo } from 'react';
 import {
   DEFAULT_LAYOUTS,
@@ -6,7 +7,6 @@ import {
   type LayoutAlignment,
   type NetworkPopoverDirection,
   type NotchLayout,
-  type RamCleanUiState,
 } from '../types';
 import { isVerticalPosition } from '../lib/format';
 import { useI18n } from '../i18n';
@@ -16,12 +16,10 @@ interface CompactNotchProps {
   settings: AppSettings;
   snapshot: HardwareSnapshot | null;
   layout?: NotchLayout;
-  ramCleanState?: RamCleanUiState;
   draggable?: boolean;
   dragging?: boolean;
-  onCleanRam?: () => void;
   onNetWidgetHover?: (direction: NetworkPopoverDirection | null) => void;
-  onExpand: () => void;
+  onExpand: (metric?: Metric) => void;
   onOpenStudio: () => void;
 }
 
@@ -43,10 +41,8 @@ export const CompactNotch = memo(function CompactNotch({
   settings,
   snapshot,
   layout,
-  ramCleanState,
   draggable = false,
   dragging = false,
-  onCleanRam,
   onNetWidgetHover,
   onExpand,
   onOpenStudio,
@@ -80,7 +76,7 @@ export const CompactNotch = memo(function CompactNotch({
     <div
       role="button"
       tabIndex={0}
-      onClick={onExpand}
+      onClick={() => onExpand()}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -109,16 +105,22 @@ export const CompactNotch = memo(function CompactNotch({
       )}
 
       {activeLayout.widgets.map((item) => (
-        <WidgetRenderer
+        <div
           key={item.id}
-          item={item}
-          settings={settings}
-          snapshot={snapshot}
-          vertical={vertical}
-          ramCleanState={ramCleanState}
-          onCleanRam={onCleanRam}
-          onNetWidgetHover={onNetWidgetHover}
-        />
+          className="nf-compact-metric"
+          onClick={(e) => {
+            e.stopPropagation();
+            onExpand(metricFor(item.widget_type));
+          }}
+        >
+          <WidgetRenderer
+            item={item}
+            settings={settings}
+            snapshot={snapshot}
+            vertical={vertical}
+            onNetWidgetHover={onNetWidgetHover}
+          />
+        </div>
       ))}
     </div>
   );

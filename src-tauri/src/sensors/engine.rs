@@ -10,7 +10,7 @@ use crate::sensors::fps::FpsCollector;
 use crate::sensors::gpu::GpuCollector;
 use crate::sensors::lhm_bridge::fetch_lhm_readings;
 use crate::sensors::network::NetworkCollector;
-use crate::sensors::ping::run_ping_probe;
+use crate::sensors::ping::Probe;
 use crate::sensors::provider::HardwareCollector;
 use crate::sensors::ram_cleaner::{execute_ram_clean, RamCleanTrigger, RamCleanerState};
 use crate::sensors::storage::StorageCollector;
@@ -20,7 +20,6 @@ use crate::sensors::types::{
     SystemInfoMetrics,
 };
 use crate::storage::db::Database;
-use crate::storage::layouts::WidgetType;
 use crate::storage::settings::AppSettings;
 use chrono::Utc;
 use std::collections::VecDeque;
@@ -66,9 +65,7 @@ impl NativeHardwareCollector {
         self.fps.collect()
     }
 
-    pub fn sample_energy_thermal(
-        &mut self,
-    ) -> crate::sensors::energy_thermal::EnergyThermalSample {
+    pub fn sample_energy_thermal(&mut self) -> crate::sensors::energy_thermal::EnergyThermalSample {
         self.energy_thermal.sample()
     }
 }
@@ -101,7 +98,6 @@ impl HardwareCollector for NativeHardwareCollector {
 
     fn refresh_topology(&mut self) {
         self.gpu.refresh_topology();
-        self.network.refresh_topology();
         self.storage.refresh_topology();
     }
 }
@@ -137,15 +133,24 @@ pub fn spawn_engine(
 
         let mut cached_drives: Vec<StorageDriveMetrics> = Vec::new();
         let mut cached_system: Option<SystemInfoMetrics> = None;
-        let mut cached_ping: Option<SensorReading<f64>> = None;
-        let mut last_ping = Instant::now() - Duration::from_secs(10);
-
+        let mut probe = Probe::new();
+        let mut previous_source = None;
+        let mut previous_demo = false;
+        let mut previous_gpu = 0;
         loop {
             let cfg = settings_ref.read().await.clone();
             let poll_ms = cfg.polling_interval_ms.clamp(250, 10_000);
             let ui_ms = cfg.ui_refresh_ms.clamp(250, 5_000);
 
             let now_inst = Instant::now();
+            if cfg.demo_mode != previous_demo || cfg.selected_gpu_index != previous_gpu {
+                live_ring.write().await.clear();
+                previous_demo = cfg.demo_mode;
+                previous_gpu = cfg.selected_gpu_index;
+                cached_system = None;
+                native.network = NetworkCollector::new();
+                previous_source = None;
+            }
             if now_inst.duration_since(last_topology) >= TOPOLOGY_REFRESH_INTERVAL {
                 if !cfg.demo_mode {
                     native.refresh_topology();
@@ -224,7 +229,9 @@ pub fn spawn_engine(
             let mut gpus = collector.collect_gpus();
             let network_interfaces = collector.collect_network();
 
-            if cached_system.is_none() || now_inst.duration_since(last_medium) >= MEDIUM_TIER_INTERVAL {
+            if cached_system.is_none()
+                || now_inst.duration_since(last_medium) >= MEDIUM_TIER_INTERVAL
+            {
                 cached_drives = collector.collect_storage();
                 cached_system = Some(collector.collect_system());
                 last_medium = now_inst;
@@ -247,19 +254,19 @@ pub fn spawn_engine(
                             SensorReading::ok(pw, "W", SensorSource::LibreHardwareMonitor);
                     }
                     if let Some(gt) = lhm.gpu_temp_c {
-                        if let Some(first_gpu) = gpus.first_mut() {
+                        if let [first_gpu] = gpus.as_mut_slice() {
                             first_gpu.temperature_c =
                                 SensorReading::ok(gt, "°C", SensorSource::LibreHardwareMonitor);
                         }
                     }
                     if let Some(gp) = lhm.gpu_power_watts {
-                        if let Some(first_gpu) = gpus.first_mut() {
+                        if let [first_gpu] = gpus.as_mut_slice() {
                             first_gpu.power_watts =
                                 SensorReading::ok(gp, "W", SensorSource::LibreHardwareMonitor);
                         }
                     }
                     if let Some(dt) = lhm.disk_temp_c {
-                        if let Some(first_drive) = cached_drives.first_mut() {
+                        if let [first_drive] = cached_drives.as_mut_slice() {
                             first_drive.temperature_c =
                                 SensorReading::ok(dt, "°C", SensorSource::LibreHardwareMonitor);
                         }
@@ -289,7 +296,10 @@ pub fn spawn_engine(
                         cpu.temperature_c = SensorReading::ok(c, "°C", SensorSource::Pdh);
                     }
                 }
-                if let Some(first_gpu) = gpus.first_mut() {
+                if let Some(first_gpu) = gpus
+                    .iter_mut()
+                    .find(|g| g.vendor.eq_ignore_ascii_case("intel"))
+                {
                     if first_gpu.power_watts.value.is_none() {
                         if let Some(w) = et.igpu_power_watts {
                             first_gpu.power_watts = SensorReading::ok(w, "W", SensorSource::Pdh);
@@ -299,39 +309,24 @@ pub fn spawn_engine(
                 system.fps = native.collect_fps();
             }
 
-            let layout_has_ping = db
-                .get_layout(&cfg.active_layout_id)
-                .ok()
-                .flatten()
-                .is_some_and(|l| l.widgets.iter().any(|w| w.widget_type == WidgetType::Ping));
-
-            if !cfg.demo_mode && (cfg.ping_enabled || layout_has_ping) {
-                if now_inst.duration_since(last_ping) >= Duration::from_secs(2) {
-                    let mode = cfg.ping_mode;
-                    let target = cfg.ping_target.clone();
-                    if let Ok(reading) =
-                        tokio::task::spawn_blocking(move || run_ping_probe(mode, &target)).await
-                    {
-                        cached_ping = Some(reading);
-                    }
-                    last_ping = now_inst;
-                }
-                if let Some(ref ping_reading) = cached_ping {
-                    system.ping_ms = ping_reading.clone();
-                }
+            let enabled = cfg.ping_enabled && !cfg.demo_mode;
+            let (probe_method, latency) = probe.tick(cfg.ping_mode, &cfg.ping_target, enabled);
+            if !cfg.demo_mode {
+                system.ping_ms = latency;
             }
-
-            let active_gpu = gpus
-                .get(cfg.selected_gpu_index)
-                .or_else(|| gpus.first());
-            let active_net = cfg
-                .selected_network_interface
-                .as_deref()
-                .and_then(|name| network_interfaces.iter().find(|n| n.name == name))
-                .or_else(|| network_interfaces.first());
-
+            let active_gpu = gpus.get(cfg.selected_gpu_index);
+            let active_net = crate::sensors::network::selected(
+                &network_interfaces,
+                cfg.selected_network_interface.as_deref(),
+            );
+            let active_network_id = active_net.map(|n| n.id.clone());
+            let same_source = previous_source == active_network_id;
+            previous_source = active_network_id.clone();
+            let active_net = active_net.filter(|_| same_source);
             let ts = Utc::now().timestamp_millis();
             let point = HistoryPoint {
+                network_id: active_network_id.clone(),
+                gpu_id: active_gpu.map(|gpu| format!("{}:{}", gpu.index, gpu.name)),
                 timestamp_ms: ts,
                 cpu_pct: cpu.total_usage.value,
                 ram_pct: ram.utilization.value,
@@ -362,7 +357,11 @@ pub fn spawn_engine(
                 pending_flush.push(point);
                 if now_inst.duration_since(last_flush) >= BATCH_FLUSH_INTERVAL {
                     if let Err(err) = db.insert_history_batch(&pending_flush) {
-                        logging::warn("sensors.engine", "Failed to flush history batch", Some(&err));
+                        logging::warn(
+                            "sensors.engine",
+                            "Failed to flush history batch",
+                            Some(&err),
+                        );
                     }
                     pending_flush.clear();
                     last_flush = now_inst;
@@ -374,12 +373,19 @@ pub fn spawn_engine(
             if now_inst.duration_since(last_prune) >= PRUNE_INTERVAL {
                 let cutoff_ms = ts - (cfg.history_retention_hours as i64) * 3_600_000;
                 if let Err(err) = db.prune_history_older_than(cutoff_ms) {
-                    logging::warn("sensors.engine", "Failed to prune expired history", Some(&err));
+                    logging::warn(
+                        "sensors.engine",
+                        "Failed to prune expired history",
+                        Some(&err),
+                    );
                 }
                 last_prune = now_inst;
             }
 
             let snapshot = HardwareSnapshot {
+                active_network_id,
+                probe_method,
+                probe_target: enabled.then(|| cfg.ping_target.clone()),
                 timestamp_ms: ts,
                 demo_mode: cfg.demo_mode,
                 lhm_connected,
@@ -448,7 +454,10 @@ mod tests {
         assert!(ram.total_bytes > 0);
         assert_eq!(ram.used_bytes + ram.available_bytes, ram.total_bytes);
         assert!(ram.temperature_c.value.is_none());
-        assert_eq!(ram.temperature_c.availability, SensorAvailability::Unsupported);
+        assert_eq!(
+            ram.temperature_c.availability,
+            SensorAvailability::Unsupported
+        );
 
         let drives = native.collect_storage();
         assert!(!drives.is_empty());
@@ -471,6 +480,8 @@ mod tests {
             let drives = demo.collect_storage();
             let sys = demo.collect_system();
             let point = HistoryPoint {
+                network_id: None,
+                gpu_id: None,
                 timestamp_ms: 1_000 + i * 1_000,
                 cpu_pct: cpu.total_usage.value,
                 ram_pct: ram.utilization.value,
@@ -485,6 +496,9 @@ mod tests {
             }
             ring.push_back(point);
             let snap = HardwareSnapshot {
+                active_network_id: None,
+                probe_method: None,
+                probe_target: None,
                 timestamp_ms: 1_000 + i * 1_000,
                 demo_mode: true,
                 lhm_connected: false,

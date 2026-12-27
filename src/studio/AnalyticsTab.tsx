@@ -1,4 +1,5 @@
-import { type DragEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { network,disk,latency,type Metric } from '../lib/telemetry';
+import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import {
   Activity,
@@ -309,6 +310,7 @@ interface AnalyticsTabProps {
   snapshot: HardwareSnapshot | null;
   recentAlerts: AlertEvent[];
   initialPayload?: AnalyticsPayload | null;
+  onInspect?:(m:Metric)=>void;
   onUpdateSettings?: (next: AppSettings) => void;
 }
 
@@ -317,6 +319,7 @@ export function AnalyticsTab({
   snapshot,
   recentAlerts,
   initialPayload = null,
+  onInspect,
   onUpdateSettings,
 }: AnalyticsTabProps) {
   const { t } = useI18n();
@@ -331,7 +334,7 @@ export function AnalyticsTab({
   const [expandedChartId, setExpandedChartId] = useState<string | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
-  const [powerSamples, setPowerSamples] = useState<number[]>([]);
+
   const [localLayout, setLocalLayout] = useState<AnalyticsDashboardLayout>(() =>
     normalizeLayout(settings.analytics_layout),
   );
@@ -351,38 +354,35 @@ export function AnalyticsTab({
     [onUpdateSettings, settings],
   );
 
+  const requestId=useRef(0);
   const loadRange = useCallback(async (target: HistoryRange) => {
     if (!isTauriRuntime()) return;
+    const current=++requestId.current;
     setLoading(true);
     try {
       const res = await invoke<AnalyticsPayload>('get_analytics_history', { range: target });
-      setPayload(res);
+      if(requestId.current===current)setPayload(res);
     } catch {
       // Keep previous payload visible if refresh fails transiently.
     } finally {
-      setLoading(false);
+      if(requestId.current===current)setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    if(isTauriRuntime())setPayload(null);
     void loadRange(range);
-  }, [range, loadRange]);
+  }, [range, loadRange,settings.selected_gpu_index,snapshot?.active_network_id,snapshot?.demo_mode]);
 
   // Append fresh live history point for 1m/5m windows when parent snapshot updates.
   useEffect(() => {
-    const livePower =
-      snapshot?.cpu.power_watts.value ?? snapshot?.gpus[0]?.power_watts.value ?? null;
-    if (typeof livePower === 'number' && Number.isFinite(livePower)) {
-      setPowerSamples((prev) => [...prev, livePower].slice(-60));
-    }
-
     const last = snapshot?.recent_history?.[snapshot.recent_history.length - 1];
     if (!last) return;
     setPayload((prev) => {
       if (!prev || (prev.range !== 'one_min' && prev.range !== 'five_min')) return prev;
       const prevLast = prev.points[prev.points.length - 1];
       if (prevLast && prevLast.timestamp_ms === last.timestamp_ms) return prev;
-      const nextPoints: HistoryPoint[] = [...prev.points, last].slice(-300);
+      const nextPoints: HistoryPoint[] = [...prev.points, last].filter(p=>p.timestamp_ms>=last.timestamp_ms-(prev.range==='one_min'?60_000:300_000)).slice(-300);
       return {
         ...prev,
         points: nextPoints,
@@ -393,7 +393,7 @@ export function AnalyticsTab({
 
   const handleClearConfirm = useCallback(async () => {
     setConfirmingClear(false);
-    setPowerSamples([]);
+
     if (isTauriRuntime()) {
       await invoke('clear_history').catch(() => {});
     }
@@ -426,7 +426,6 @@ export function AnalyticsTab({
     else if (node === 'ram') setChartFocus('ram');
     else if (node === 'gpu') setChartFocus('gpu');
     else if (node === 'network') setChartFocus('net');
-    else if (node === 'power') setChartFocus('temp');
     else setChartFocus('all');
   }, []);
 
@@ -548,10 +547,10 @@ export function AnalyticsTab({
   const netUnitLabel = settings.network_unit === 'bits_per_sec' ? 'Mbps' : 'MB/s';
   const statLabels = { min: t.analytics.min, avg: t.analytics.avg, max: t.analytics.peak };
 
-  const liveCpu = snapshot?.cpu.total_usage.value ?? summary?.avg_cpu_pct ?? null;
-  const liveRam = snapshot?.ram.utilization.value ?? summary?.avg_ram_pct ?? null;
-  const liveGpu = snapshot?.gpus[0]?.utilization.value ?? summary?.avg_gpu_pct ?? null;
-  const liveDisk = snapshot?.drives[0]?.usage_pct.value ?? null;
+  const liveCpu = snapshot?.cpu.total_usage.value ?? null;
+  const liveRam = snapshot?.ram.utilization.value ?? null;
+  const liveGpu = snapshot?.gpus[settings.selected_gpu_index]?.utilization.value ?? null;
+  const liveDisk = disk(snapshot,settings)?.usage_pct.value ?? null;
 
   const loadSamples = [liveCpu, liveRam, liveGpu].filter(
     (v): v is number => typeof v === 'number' && Number.isFinite(v),
@@ -571,17 +570,15 @@ export function AnalyticsTab({
           : t.workspace.highLoad;
 
   const cpuTempVal = snapshot?.cpu.temperature_c.value ?? null;
-  const gpuTempVal = snapshot?.gpus[0]?.temperature_c.value ?? null;
+  const gpuTempVal = snapshot?.gpus[settings.selected_gpu_index]?.temperature_c.value ?? null;
   const pingVal = snapshot?.system.ping_ms.value ?? null;
   const fpsVal = snapshot?.system.fps.value ?? null;
-  const powerVal = snapshot?.cpu.power_watts.value ?? snapshot?.gpus[0]?.power_watts.value ?? null;
+  const powerVal = snapshot?.cpu.power_watts.value ?? null;
   const batVal = snapshot?.system.battery_pct.value ?? null;
-  const avgPowerVal = avgFinite(powerSamples);
+
   const avgCpuTempVal = avgFinite(points.map((p) => p.cpu_temp_c));
   const activeNetIface =
-    snapshot?.network_interfaces.find((n) => n.name === settings.selected_network_interface) ??
-    snapshot?.network_interfaces.find((n) => n.connected) ??
-    snapshot?.network_interfaces[0];
+    network(snapshot,settings);
   const liveNetDownBps = activeNetIface?.download_bps.value ?? null;
   const hasThermalHistory = chartData.some(
     (row) =>
@@ -613,8 +610,8 @@ export function AnalyticsTab({
     {
       id: 'network',
       label: t.widgets.ping,
-      currentText: pingVal !== null ? `${Math.round(pingVal)} ms` : 'N/A',
-      peakText: '200 ms',
+      currentText: snapshot?latency(snapshot,settings):t.na,
+      peakText: snapshot?.probe_method??'—',
       ratio: pingVal !== null ? Math.min(100, (pingVal / 200) * 100) : 0,
       dotColor: settings.sensor_colors.network,
       alert: pingVal !== null && pingVal >= 140,
@@ -624,8 +621,8 @@ export function AnalyticsTab({
       id: 'power',
       label: t.power,
       currentText: formatPowerWatts(powerVal),
-      peakText: batVal !== null ? formatPercent(batVal, 0) : '100 W',
-      ratio: powerVal !== null ? Math.min(100, (powerVal / 100) * 100) : batVal ?? 0,
+      peakText: t.cpu,
+      ratio: powerVal !== null ? Math.min(100, (powerVal / 100) * 100) : 0,
       dotColor: 'var(--ws-cyan-text)',
       onClick: () => handleSelectTopology(focusedNode === 'power' ? 'all' : 'power'),
     },
@@ -633,7 +630,7 @@ export function AnalyticsTab({
       id: 'fps',
       label: t.fps,
       currentText: fpsVal !== null ? `${Math.round(fpsVal)} FPS` : 'N/A',
-      peakText: '144 FPS',
+      peakText: snapshot?.system.fps.source==='dxgi'?'Desktop':snapshot?.system.fps.source==='win32_api'?'ETW':'—',
       ratio: fpsVal !== null ? Math.min(100, (fpsVal / 144) * 100) : 0,
       dotColor: settings.sensor_colors.disk,
       onClick: () => handleSelectTopology(focusedNode === 'gpu' ? 'all' : 'gpu'),
@@ -657,7 +654,7 @@ export function AnalyticsTab({
       icon: Zap,
       glow: 'blue',
       startVal:
-        batVal !== null ? formatPercent(batVal, 0) : formatPowerWatts(avgPowerVal ?? powerVal),
+        formatPercent(batVal,0),
       nowVal: formatPowerWatts(powerVal),
       dotColor: 'var(--ws-blue-text)',
     },
@@ -674,7 +671,7 @@ export function AnalyticsTab({
           ? 'rose'
           : 'amber',
       startVal: formatTemperature(avgCpuTempVal ?? cpuTempVal, settings.temp_unit),
-      nowVal: formatTemperature(cpuTempVal ?? gpuTempVal, settings.temp_unit),
+      nowVal: formatTemperature(cpuTempVal, settings.temp_unit),
       dotColor:
         (cpuTempVal !== null && cpuTempVal >= 82) || (gpuTempVal !== null && gpuTempVal >= 80)
           ? 'var(--ws-rose-text)'
@@ -683,14 +680,14 @@ export function AnalyticsTab({
     {
       id: 'network',
       title: t.analytics.networkCard,
-      status: pingVal !== null && pingVal >= 140 ? t.analytics.warningStatus : t.analytics.activeStatus,
+      status: activeNetIface?.connected?activeNetIface.name:t.na,
       icon: Wifi,
       glow: 'cyan',
       startVal: formatNetworkSpeed(
-        liveNetDownBps ?? summary?.peak_net_down_bps,
+        liveNetDownBps,
         settings.network_unit,
       ),
-      nowVal: pingVal !== null ? `${Math.round(pingVal)} ms` : 'N/A',
+      nowVal: snapshot?latency(snapshot,settings):t.na,
       dotColor: 'var(--ws-cyan-text)',
     },
   ];
@@ -808,31 +805,31 @@ export function AnalyticsTab({
 
             <section className="grid grid-cols-2 gap-2" data-testid="analytics-summary">
               <KpiTile
-                label={t.cpu}
+                label={t.cpu+' · '+t.analytics.avg}
                 value={formatPercent(summary?.avg_cpu_pct, 1)}
                 subValue={`${t.analytics.peak}: ${formatPercent(summary?.max_cpu_pct, 1)}`}
-                glow="amber"
+                glow="none"
                 accentColor={settings.sensor_colors.cpu}
               />
               <KpiTile
-                label={t.ram}
+                label={t.ram+' · '+t.analytics.avg}
                 value={formatPercent(summary?.avg_ram_pct, 1)}
                 subValue={`${t.analytics.peak}: ${formatPercent(summary?.max_ram_pct, 1)}`}
-                glow="cyan"
+                glow="none"
                 accentColor={settings.sensor_colors.ram}
               />
               <KpiTile
-                label={t.gpu}
+                label={t.gpu+' · '+t.analytics.avg}
                 value={formatPercent(summary?.avg_gpu_pct, 1)}
                 subValue={`${t.analytics.peak}: ${formatPercent(summary?.max_gpu_pct, 1)}`}
-                glow="blue"
+                glow="none"
                 accentColor={settings.sensor_colors.gpu}
               />
               <KpiTile
                 label={`${t.network} (${t.analytics.peak})`}
                 value={`↓ ${formatNetworkSpeed(summary?.peak_net_down_bps, settings.network_unit)}`}
                 subValue={`↑ ${formatNetworkSpeed(summary?.peak_net_up_bps, settings.network_unit)}`}
-                glow="violet"
+                glow="none"
                 accentColor={settings.sensor_colors.network}
               />
             </section>
@@ -877,7 +874,7 @@ export function AnalyticsTab({
         );
       case 'topology':
         return (
-          <HardwareTopologyCanvas
+          <HardwareTopologyCanvas settings={settings} onInspect={onInspect}
             snapshot={snapshot}
             selectedNode={focusedNode}
             onSelectNode={handleSelectTopology}
@@ -889,13 +886,13 @@ export function AnalyticsTab({
             title={t.analytics.liveSensorsTitle}
             icon={<Activity size={14} />}
             className="h-full"
-            bodyClassName="flex min-h-0 flex-col justify-center overflow-y-auto"
+            bodyClassName="flex min-h-0 flex-col"
           >
             <SensorRulerTable
               rows={sensorRows}
               colSensor={t.analytics.sensorCol}
               colCurrent={t.analytics.currentCol}
-              colPeak={t.analytics.peakCol}
+              colPeak={settings.language==='fa'?'اوج / منبع':'Peak / source'}
               selectedId={focusedNode === 'all' ? null : focusedNode}
             />
           </BentoCard>
@@ -909,7 +906,6 @@ export function AnalyticsTab({
             unit={focusChartConfig.unit}
             domain={focusChartConfig.domain}
             fillHeight
-            showScrubber
             stats={computeStats(
               chartData,
               focusChartConfig.series.map((s) => s.key),
@@ -919,20 +915,10 @@ export function AnalyticsTab({
             emptyMessage={t.analytics.empty}
             hintMessage={focusChartConfig.hint}
             action={
-              <div className="flex flex-wrap items-center gap-0.5 rounded-full border border-[var(--ws-border)] bg-[var(--ws-control-bg)] p-0.5">
+              <div className="ff-chart-tabs">
                 {chartFocusTabs.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setChartFocus(item.id)}
-                    className={`min-h-[24px] cursor-pointer rounded-full px-2 text-[10px] font-semibold ${
-                      chartFocus === item.id
-                        ? 'bg-[var(--ws-nav-active-bg)] text-[var(--ws-nav-active-fg)]'
-                        : 'text-[var(--ws-text-secondary)]'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
+                  <button key={item.id} type="button" aria-pressed={chartFocus===item.id}
+                    onClick={()=>setChartFocus(item.id)}>{item.label}</button>
                 ))}
               </div>
             }
@@ -986,7 +972,7 @@ export function AnalyticsTab({
                           aria-hidden="true"
                         />
                         <div className="text-[9px] text-[var(--ws-text-muted)]">
-                          {t.analytics.startLabel}
+                          {card.id==='network'?t.analytics.download:card.id==='power'?t.battery:t.analytics.avg}
                         </div>
                         <div className="telemetry-value text-[10.5px] font-semibold text-[var(--ws-text-primary)]">
                           {card.startVal}
@@ -998,7 +984,7 @@ export function AnalyticsTab({
                           aria-hidden="true"
                         />
                         <div className="text-[9px] text-[var(--ws-text-muted)]">
-                          {t.analytics.nowLabel}
+                          {card.id==='network'?t.widgets.ping:card.id==='power'?t.cpu+' · W':t.analytics.nowLabel}
                         </div>
                         <div className="telemetry-value text-[10.5px] font-semibold text-[var(--ws-text-primary)]">
                           {card.nowVal}
@@ -1028,7 +1014,6 @@ export function AnalyticsTab({
       series: { key: string; label: string; color: string; dashed?: boolean }[];
       unit: string;
       domain?: [number | 'auto', number | 'auto'];
-      showScrubber?: boolean;
       hint?: string;
     }
   > = {
@@ -1041,7 +1026,6 @@ export function AnalyticsTab({
       ],
       unit: '%',
       domain: [0, 100],
-      showScrubber: true,
     },
     cpu: {
       title: t.analytics.cpuChart,
@@ -1077,7 +1061,6 @@ export function AnalyticsTab({
         { key: 'netUp', label: t.analytics.upload, color: settings.sensor_colors.disk },
       ],
       unit: netUnitLabel,
-      showScrubber: true,
     },
   };
 
@@ -1431,7 +1414,6 @@ export function AnalyticsTab({
                     unit={def.unit}
                     domain={def.domain}
                     fillHeight
-                    showScrubber={def.showScrubber || isExpanded}
                     stats={computeStats(
                       chartData,
                       def.series.map((s) => s.key),

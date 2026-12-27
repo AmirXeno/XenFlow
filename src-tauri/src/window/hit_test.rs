@@ -76,14 +76,24 @@ pub fn point_inside_hit_rect(
     win_y: i32,
     rect: HitRect,
 ) -> bool {
+    contains(cursor_x, cursor_y, win_x, win_y, rect, SAFETY_MARGIN_PX)
+}
+fn contains(
+    cursor_x: i32,
+    cursor_y: i32,
+    win_x: i32,
+    win_y: i32,
+    rect: HitRect,
+    margin: i32,
+) -> bool {
     if rect.width <= 0.0 || rect.height <= 0.0 {
         return false;
     }
     let dpr = rect.dpr.max(0.5);
-    let left = win_x + (rect.x * dpr).round() as i32 - SAFETY_MARGIN_PX;
-    let top = win_y + (rect.y * dpr).round() as i32 - SAFETY_MARGIN_PX;
-    let right = win_x + ((rect.x + rect.width) * dpr).round() as i32 + SAFETY_MARGIN_PX;
-    let bottom = win_y + ((rect.y + rect.height) * dpr).round() as i32 + SAFETY_MARGIN_PX;
+    let left = win_x + (rect.x * dpr).round() as i32 - margin;
+    let top = win_y + (rect.y * dpr).round() as i32 - margin;
+    let right = win_x + ((rect.x + rect.width) * dpr).round() as i32 + margin;
+    let bottom = win_y + ((rect.y + rect.height) * dpr).round() as i32 + margin;
 
     cursor_x >= left && cursor_x <= right && cursor_y >= top && cursor_y <= bottom
 }
@@ -97,10 +107,10 @@ pub fn select_poll_interval_ms(
     win_w: i32,
     win_h: i32,
 ) -> u64 {
-    let near_x = cursor_x >= win_x - PROXIMITY_MARGIN_PX
-        && cursor_x <= win_x + win_w + PROXIMITY_MARGIN_PX;
-    let near_y = cursor_y >= win_y - PROXIMITY_MARGIN_PX
-        && cursor_y <= win_y + win_h + PROXIMITY_MARGIN_PX;
+    let near_x =
+        cursor_x >= win_x - PROXIMITY_MARGIN_PX && cursor_x <= win_x + win_w + PROXIMITY_MARGIN_PX;
+    let near_y =
+        cursor_y >= win_y - PROXIMITY_MARGIN_PX && cursor_y <= win_y + win_h + PROXIMITY_MARGIN_PX;
     if near_x && near_y {
         ACTIVE_POLL_MS
     } else {
@@ -137,11 +147,9 @@ pub fn start_poller(app: AppHandle) {
                     continue;
                 }
 
-                let (is_inside, should_ignore) = if let (Some((cx, cy)), Ok(pos), Ok(size)) = (
-                    get_cursor_pos(),
-                    win.outer_position(),
-                    win.outer_size(),
-                ) {
+                let (is_inside, should_ignore) = if let (Some((cx, cy)), Ok(pos), Ok(size)) =
+                    (get_cursor_pos(), win.outer_position(), win.outer_size())
+                {
                     next_sleep_ms = select_poll_interval_ms(
                         cx,
                         cy,
@@ -152,11 +160,14 @@ pub fn start_poller(app: AppHandle) {
                     );
                     let rect = CURRENT_HIT_RECT.lock().map(|g| *g).unwrap_or_default();
                     let popover_rect = POPOVER_HIT_RECT.lock().map(|g| *g).unwrap_or(None);
-                    let inside = point_inside_any_hit_rect(cx, cy, pos.x, pos.y, rect, popover_rect);
+                    let inside =
+                        point_inside_any_hit_rect(cx, cy, pos.x, pos.y, rect, popover_rect);
+                    let capture = contains(cx, cy, pos.x, pos.y, rect, 0)
+                        || popover_rect.is_some_and(|p| contains(cx, cy, pos.x, pos.y, p, 0));
                     let ignore = should_ignore_cursor(
                         FORCE_CLICK_THROUGH.load(Ordering::SeqCst),
                         IS_DRAGGING.load(Ordering::SeqCst),
-                        inside,
+                        capture,
                     );
                     (inside, ignore)
                 } else {
@@ -169,7 +180,9 @@ pub fn start_poller(app: AppHandle) {
                     let _ = app.emit_to("notch", "window://notch-hover", is_inside);
                 }
 
-                if ignoring != Some(should_ignore) && win.set_ignore_cursor_events(should_ignore).is_ok() {
+                if ignoring != Some(should_ignore)
+                    && win.set_ignore_cursor_events(should_ignore).is_ok()
+                {
                     ignoring = Some(should_ignore);
                 }
             }
@@ -183,6 +196,20 @@ pub fn start_poller(_app: AppHandle) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn narrow_grip_has_exact_click_area_with_larger_hover_zone() {
+        let grip = HitRect {
+            x: 0.,
+            y: 0.,
+            width: 5.,
+            height: 66.,
+            dpr: 1.,
+        };
+        assert!(contains(2, 30, 0, 0, grip, 0));
+        assert!(!contains(8, 30, 0, 0, grip, 0));
+        assert!(point_inside_hit_rect(8, 30, 0, 0, grip));
+    }
 
     #[test]
     fn hit_rect_respects_dpr_and_safety_margin() {
@@ -206,9 +233,18 @@ mod tests {
 
     #[test]
     fn adaptive_poll_interval_speeds_up_near_notch_and_backs_off_far_away() {
-        assert_eq!(select_poll_interval_ms(1050, 200, 1000, 100, 300, 400), ACTIVE_POLL_MS);
-        assert_eq!(select_poll_interval_ms(960, 200, 1000, 100, 300, 400), ACTIVE_POLL_MS);
-        assert_eq!(select_poll_interval_ms(200, 200, 1000, 100, 300, 400), IDLE_POLL_MS);
+        assert_eq!(
+            select_poll_interval_ms(1050, 200, 1000, 100, 300, 400),
+            ACTIVE_POLL_MS
+        );
+        assert_eq!(
+            select_poll_interval_ms(960, 200, 1000, 100, 300, 400),
+            ACTIVE_POLL_MS
+        );
+        assert_eq!(
+            select_poll_interval_ms(200, 200, 1000, 100, 300, 400),
+            IDLE_POLL_MS
+        );
     }
 
     #[test]
@@ -238,8 +274,29 @@ mod tests {
         };
 
         assert!(!point_inside_any_hit_rect(100, 150, 0, 0, main, None));
-        assert!(point_inside_any_hit_rect(100, 150, 0, 0, main, Some(popover)));
-        assert!(point_inside_any_hit_rect(340, 150, 0, 0, main, Some(popover)));
-        assert!(!point_inside_any_hit_rect(100, 420, 0, 0, main, Some(popover)));
+        assert!(point_inside_any_hit_rect(
+            100,
+            150,
+            0,
+            0,
+            main,
+            Some(popover)
+        ));
+        assert!(point_inside_any_hit_rect(
+            340,
+            150,
+            0,
+            0,
+            main,
+            Some(popover)
+        ));
+        assert!(!point_inside_any_hit_rect(
+            100,
+            420,
+            0,
+            0,
+            main,
+            Some(popover)
+        ));
     }
 }

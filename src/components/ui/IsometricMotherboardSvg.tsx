@@ -8,7 +8,7 @@ export interface TopologyLiveTelemetry {
   gpuPct: number;
   diskPct: number;
   powerWatts: number;
-  fanRpm: number | null;
+  gpuFanPct: number | null;
   networkOnline: boolean;
 }
 
@@ -162,7 +162,7 @@ function IsoSpinningGpuFan({
         strokeWidth="0.45"
         opacity={active ? 0.55 : 0.24}
       />
-      <g className="mb-fan-rotor" style={{ animationDuration: `${spinDurationSec.toFixed(2)}s` }}>
+      <g className={spinDurationSec>0?"mb-fan-rotor":undefined} style={{ animationDuration: `${spinDurationSec.toFixed(2)}s` }}>
         {blades.map((d, idx) => (
           <path
             key={idx}
@@ -241,11 +241,9 @@ export const IsometricMotherboardSvg = memo(function IsometricMotherboardSvg({
   const isDimmed = (id: Exclude<TopologyNodeId, 'all'>) => selectedNode !== 'all' && selectedNode !== id;
 
   // Quantized coarse speed tiers prevent CSS keyframe phase-jumps on every 1s telemetry tick
-  const gpuLoad = clamp(telemetry.gpuPct, 0, 100);
   const ramLoad = clamp(telemetry.ramPct, 0, 100);
-  const fanRpmBoost = telemetry.fanRpm ? clamp(telemetry.fanRpm / 3200, 0.15, 1) : gpuLoad / 100;
-  const fanIntensity = Math.max(gpuLoad / 100, fanRpmBoost);
-  const fanSpinSec = fanIntensity > 0.65 ? 0.55 : fanIntensity > 0.3 ? 0.85 : 1.25;
+  const fanIntensity = clamp((telemetry.gpuFanPct ?? 0)/100,0,1);
+  const fanSpinSec = !fanIntensity ? 0 : fanIntensity > 0.65 ? 0.55 : fanIntensity > 0.3 ? 0.85 : 1.25;
   const cpuPulseSec = clamp(telemetry.cpuPct, 0, 100) > 60 ? 1.4 : 2.2;
   const traceFlowSec = 1.35;
   const netPulseSec = telemetry.networkOnline ? 0.95 : 2.6;

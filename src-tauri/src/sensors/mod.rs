@@ -9,6 +9,7 @@ pub mod net_processes;
 pub mod network;
 pub mod ping;
 pub mod provider;
+pub mod ranking;
 pub mod ram_cleaner;
 pub mod storage;
 pub mod system;

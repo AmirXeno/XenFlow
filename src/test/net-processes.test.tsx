@@ -8,7 +8,6 @@ import {
 import { I18nProvider } from '../i18n';
 import { CompactNotch } from '../notch/CompactNotch';
 import {
-  NetworkProcessPopover,
   sortNetworkProcesses,
 } from '../notch/NetworkProcessPopover';
 import { NotchApp } from '../notch/NotchApp';
@@ -119,158 +118,16 @@ describe('NetworkProcessPopover & DN/UP widget integration', () => {
     expect(onNetWidgetHover).toHaveBeenLastCalledWith('upload');
   });
 
-  it('opens popover on DN hover and pauses expand_on_hover in NotchApp', () => {
+  it('keeps network hover read-only and opens details on click',()=>{
     vi.useFakeTimers();
-    render(<NotchApp />);
-
-    const shell = screen.getByTestId('notch-shell');
-    const dn = screen.getByTestId('widget-net_down');
-
+    render(<NotchApp/>);
+    fireEvent.mouseEnter(screen.getByTestId('notch-shell'));
+    act(()=>{vi.advanceTimersByTime(600)});
+    const dn=screen.getByTestId('widget-net_down');
     fireEvent.mouseEnter(dn);
-    fireEvent.mouseEnter(shell);
-
-    expect(screen.getByTestId('network-process-popover')).toHaveAttribute(
-      'data-direction',
-      'download',
-    );
-
-    act(() => {
-      vi.advanceTimersByTime(600);
-    });
-    // Compact notch stays visible instead of expanding to dashboard.
-    expect(screen.getByTestId('compact-notch')).toBeInTheDocument();
-    expect(screen.getByTestId('network-process-popover')).toBeInTheDocument();
-  });
-
-  it('enforces 2-click inline kill confirmation, disables actions on protected apps, and toggles sort mode', async () => {
-    const invokeMock = vi.fn(async (cmd: string, _args?: Record<string, unknown>) => {
-      if (cmd === 'get_network_processes') return makeProcessSnapshot();
-      return { success: true, message: 'ok', affected_pids: 3, dropped_connections: 0, firewall_applied: false };
-    });
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke: invokeMock };
-
-    render(
-      <I18nProvider language="en">
-        <NetworkProcessPopover
-          open
-          direction="download"
-          position="right_edge"
-          anchorRect={{ left: 300, top: 100, right: 380, bottom: 260, width: 80, height: 160 }}
-          viewportSize={{ width: 380, height: 640 }}
-          networkUnit="bytes_per_sec"
-          demoMode={false}
-          onMouseEnter={vi.fn()}
-          onMouseLeave={vi.fn()}
-          onDirectionChange={vi.fn()}
-          onHitRectChange={vi.fn()}
-        />
-      </I18nProvider>,
-    );
-
-    await waitFor(() => expect(screen.getByTestId('net-proc-row-chrome.exe')).toBeInTheDocument());
-
-    // Default sort mode is total
-    const popover = screen.getByTestId('network-process-popover');
-    expect(popover).toHaveAttribute('data-sort-mode', 'total');
-    fireEvent.click(screen.getByTestId('net-sort-live'));
-    expect(popover).toHaveAttribute('data-sort-mode', 'live');
-
-    // Protected process has disabled buttons
-    expect(screen.getByTestId('net-kill-svchost.exe')).toBeDisabled();
-    expect(screen.getByTestId('net-disconnect-svchost.exe')).toBeDisabled();
-
-    // First click on Kill shows inline confirmation without invoking backend kill
-    const chromeKill = screen.getByTestId('net-kill-chrome.exe');
-    fireEvent.click(chromeKill);
-    expect(chromeKill).toHaveTextContent('Confirm?');
-    expect(invokeMock).not.toHaveBeenCalledWith('kill_network_process', expect.anything());
-
-    // Second click executes kill
-    fireEvent.click(chromeKill);
-    await waitFor(() =>
-      expect(
-        invokeMock.mock.calls.some(
-          ([cmd, args]) => cmd === 'kill_network_process' && args?.appKey === 'c:\\apps\\chrome.exe',
-        ),
-      ).toBe(true),
-    );
-
-    // Disconnect executes immediately (1 click, reversible)
-    fireEvent.click(screen.getByTestId('net-disconnect-steam.exe'));
-    await waitFor(() =>
-      expect(
-        invokeMock.mock.calls.some(
-          ([cmd, args]) =>
-            cmd === 'disconnect_network_process' && args?.appKey === 'c:\\apps\\steam.exe',
-        ),
-      ).toBe(true),
-    );
-  });
-
-  it('shows admin banner when non-elevated and renders blocked apps with unblock button', async () => {
-    const blockedEntry = {
-      app_key: 'c:\\apps\\discord.exe',
-      display_name: 'Discord',
-      exe_name: 'discord.exe',
-      exe_path: 'C:\\Apps\\discord.exe',
-      pids: [],
-      download_bps: 0,
-      upload_bps: 0,
-      total_download_bytes: 0,
-      total_upload_bytes: 0,
-      active_connections: 0,
-      is_protected: false,
-      is_blocked: true,
-    };
-
-    const invokeMock = vi.fn(async (cmd: string, _args?: Record<string, unknown>) => {
-      if (cmd === 'get_network_processes') {
-        return makeProcessSnapshot({
-          elevated: false,
-          etw_active: false,
-          blocked_apps: [blockedEntry],
-        });
-      }
-      return { success: true, message: 'ok', affected_pids: 0, dropped_connections: 0, firewall_applied: false };
-    });
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke: invokeMock };
-
-    render(
-      <I18nProvider language="en">
-        <NetworkProcessPopover
-          open
-          direction="upload"
-          position="left_edge"
-          anchorRect={{ left: 0, top: 100, right: 80, bottom: 260, width: 80, height: 160 }}
-          viewportSize={{ width: 380, height: 640 }}
-          networkUnit="bytes_per_sec"
-          demoMode={false}
-          onMouseEnter={vi.fn()}
-          onMouseLeave={vi.fn()}
-          onDirectionChange={vi.fn()}
-          onHitRectChange={vi.fn()}
-        />
-      </I18nProvider>,
-    );
-
-    await waitFor(() => expect(screen.getByTestId('net-admin-banner')).toBeInTheDocument());
-    expect(screen.getByTestId('net-disconnect-chrome.exe')).toBeDisabled();
-    expect(screen.getByTestId('net-blocked-section')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId('net-unblock-discord.exe'));
-    await waitFor(() =>
-      expect(
-        invokeMock.mock.calls.some(
-          ([cmd, args]) =>
-            cmd === 'unblock_network_process' && args?.appKey === 'c:\\apps\\discord.exe',
-        ),
-      ).toBe(true),
-    );
-
-    fireEvent.click(screen.getByTestId('net-relaunch-admin-btn'));
-    await waitFor(() =>
-      expect(invokeMock.mock.calls.some(([cmd]) => cmd === 'relaunch_as_admin')).toBe(true),
-    );
+    expect(screen.queryByTestId('network-process-popover')).toBeNull();
+    fireEvent.click(dn);
+    expect(screen.getByTestId('expanded-loading')).toBeInTheDocument();
   });
 
   it('toggles persist_network_blocks in BehaviorTab', () => {
@@ -368,15 +225,8 @@ describe('NetworkProcessPopover & DN/UP widget integration', () => {
     expect(screen.getByTestId('analytics-net-blocked-discord.exe')).toBeInTheDocument();
     expect(screen.queryByTestId('analytics-net-row-chrome.exe')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('analytics-net-unblock-discord.exe'));
-    await waitFor(() =>
-      expect(
-        invokeMock.mock.calls.some(
-          ([cmd, args]) =>
-            cmd === 'unblock_network_process' && args?.appKey === 'c:\\apps\\discord.exe',
-        ),
-      ).toBe(true),
-    );
+    expect(screen.getByTestId('analytics-net-unblock-discord.exe')).toBeDisabled();
+    expect(screen.getByTestId('monitor-button')).toBeDisabled();
 
     // Switch back to Active and test 2-click kill confirmation
     fireEvent.click(screen.getByRole('button', { name: /Active \(3\)/i }));

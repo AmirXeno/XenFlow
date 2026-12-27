@@ -1,3 +1,4 @@
+import { network } from '../../lib/telemetry';
 import { memo, useMemo, useState } from 'react';
 import {
   Activity,
@@ -241,8 +242,8 @@ export const StorageMemoryWidget = memo(function StorageMemoryWidget({
               </span>
             </span>
             <span className="telemetry-value shrink-0 text-[10px] text-[var(--ws-text-muted)]">
-              R {formatNetworkSpeed(drive.read_bps.value, 'bytes_per_sec')} · W{' '}
-              {formatNetworkSpeed(drive.write_bps.value, 'bytes_per_sec')}
+              {drive===drives[0]&&<>{settings.language==='fa'?'کل سیستم':'System'} · R {formatNetworkSpeed(drive.read_bps.value, 'bytes_per_sec')} · W{' '}
+              {formatNetworkSpeed(drive.write_bps.value, 'bytes_per_sec')}</>}
             </span>
           </div>
           <HatchedProgressBar
@@ -268,7 +269,7 @@ export const HardwareSpecsWidget = memo(function HardwareSpecsWidget({
   const { t } = useI18n();
   const sys = snapshot?.system;
   const cpu = snapshot?.cpu;
-  const primaryGpu = snapshot?.gpus[0];
+  const primaryGpu = snapshot?.gpus[settings.selected_gpu_index];
 
   const items = [
     {
@@ -497,7 +498,7 @@ export const CompleteSensorMatrixWidget = memo(function CompleteSensorMatrixWidg
     });
 
     // Drives
-    snapshot.drives.forEach((drv) => {
+    snapshot.drives.forEach((drv,i) => {
       list.push({
         id: `drv-${drv.mount_point}-use`,
         category: 'storage',
@@ -507,10 +508,10 @@ export const CompleteSensorMatrixWidget = memo(function CompleteSensorMatrixWidg
         availability: drv.usage_pct.availability,
         color: sc.disk,
       });
-      list.push({
+      if(i===0)list.push({
         id: `drv-${drv.mount_point}-rw`,
         category: 'storage',
-        name: `${drv.mount_point} R/W`,
+        name: settings.language==='fa'?'خواندن و نوشتن سیستم':'System R/W',
         value: `${formatNetworkSpeed(drv.read_bps.value, 'bytes_per_sec')} / ${formatNetworkSpeed(drv.write_bps.value, 'bytes_per_sec')}`,
         source: drv.read_bps.source,
         availability: drv.read_bps.availability,
@@ -529,9 +530,7 @@ export const CompleteSensorMatrixWidget = memo(function CompleteSensorMatrixWidg
 
     // Network
     const net =
-      snapshot.network_interfaces.find((n) => n.name === settings.selected_network_interface) ??
-      snapshot.network_interfaces.find((n) => n.connected) ??
-      snapshot.network_interfaces[0];
+      network(snapshot,settings);
     if (net) {
       list.push({
         id: 'net-dl',
@@ -766,8 +765,8 @@ export const DrivesNetworkDetailWidget = memo(function DrivesNetworkDetailWidget
                 color={settings.sensor_colors.disk}
               />
               <div className="telemetry-value flex justify-between text-[9.5px] text-[var(--ws-text-muted)]">
-                <span>R: {formatNetworkSpeed(drv.read_bps.value, 'bytes_per_sec')}</span>
-                <span>W: {formatNetworkSpeed(drv.write_bps.value, 'bytes_per_sec')}</span>
+                              {drv===drives[0]&&<><span>{settings.language==='fa'?'کل سیستم':'System'} · R {formatNetworkSpeed(drv.read_bps.value, 'bytes_per_sec')}</span>
+                <span>W: {formatNetworkSpeed(drv.write_bps.value, 'bytes_per_sec')}</span></>}
                 <span>{formatTemperature(drv.temperature_c.value, settings.temp_unit)}</span>
               </div>
             </div>

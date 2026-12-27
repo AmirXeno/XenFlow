@@ -23,6 +23,7 @@ const BEHAVIOR_ALWAYS_SHOW: u8 = 0;
 const BEHAVIOR_AUTO_HIDE: u8 = 1;
 const BEHAVIOR_HIDE: u8 = 2;
 
+pub static MANUAL_HIDE: AtomicBool = AtomicBool::new(false);
 static FULLSCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
 static FULLSCREEN_BEHAVIOR: AtomicU8 = AtomicU8::new(BEHAVIOR_AUTO_HIDE);
 
@@ -71,7 +72,7 @@ pub fn set_fullscreen_behavior(app: &AppHandle, behavior: FullscreenBehavior) {
             should_emit_fullscreen_active(behavior),
         );
         if let Some(w) = app.get_webview_window("notch") {
-            if should_hide_window_on_fullscreen(behavior) {
+            if should_hide_window_on_fullscreen(behavior) || MANUAL_HIDE.load(Ordering::SeqCst) {
                 let _ = w.hide();
             } else {
                 let _ = w.show();
@@ -180,7 +181,16 @@ fn read_foreground_state(app: &AppHandle) -> FullscreenReading {
             mi.rcMonitor.bottom - mi.rcMonitor.top,
         );
 
-        classify_window(&class_name, is_notch, win_rect, mon_rect, is_maximized_captioned)
+        let reading=classify_window(&class_name, is_notch, win_rect, mon_rect, is_maximized_captioned);
+        if matches!(reading,FullscreenReading::Full(_)) {
+            if let Some(notch)=app.get_webview_window("notch") {
+                if let Ok(Some(target))=notch.current_monitor() {
+                    let p=target.position();
+                    if (p.x,p.y)!=(mon_rect.0,mon_rect.1) {return FullscreenReading::Windowed;}
+                }
+            }
+        }
+        reading
     }
 }
 
@@ -201,7 +211,7 @@ pub fn start_watcher(app: AppHandle) {
                             should_emit_fullscreen_active(behavior),
                         );
                         if let Some(w) = app.get_webview_window("notch") {
-                            if should_hide_window_on_fullscreen(behavior) {
+                            if should_hide_window_on_fullscreen(behavior) || MANUAL_HIDE.load(Ordering::SeqCst) {
                                 let _ = w.hide();
                             } else if behavior == FullscreenBehavior::AutoHide {
                                 let _ = w.show();
@@ -217,6 +227,7 @@ pub fn start_watcher(app: AppHandle) {
                     if prev {
                         let _ = app.emit_to("notch", "window://fullscreen", false);
                         if let Some(w) = app.get_webview_window("notch") {
+                            if MANUAL_HIDE.load(Ordering::SeqCst) { continue; }
                             let _ = w.show();
                             if crate::window::topmost::is_enabled() {
                                 crate::window::topmost::reassert_topmost(&w);

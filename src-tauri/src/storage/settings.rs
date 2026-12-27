@@ -327,6 +327,8 @@ pub struct AppSettings {
     pub network_unit: NetworkUnit,
     pub selected_gpu_index: usize,
     pub selected_network_interface: Option<String>,
+    #[serde(default)]
+    pub selected_network_label: Option<String>,
     pub selected_drive_mount: Option<String>,
     pub lhm_enabled: bool,
     pub lhm_url: String,
@@ -380,8 +382,8 @@ impl Default for AppSettings {
             expand_on_click: true,
             keep_expanded: false,
             hide_on_fullscreen: true,
-            fullscreen_behavior: Some(FullscreenBehavior::AutoHide),
-            auto_hide: false,
+            fullscreen_behavior: Some(FullscreenBehavior::Hide),
+            auto_hide: true,
             click_through_mode: false,
             start_with_windows: false,
             demo_mode: false,
@@ -391,6 +393,7 @@ impl Default for AppSettings {
             network_unit: NetworkUnit::BytesPerSec,
             selected_gpu_index: 0,
             selected_network_interface: None,
+            selected_network_label: None,
             selected_drive_mount: None,
             lhm_enabled: false,
             lhm_url: "http://127.0.0.1:8085/data.json".into(),
@@ -437,8 +440,8 @@ pub fn validate_ping_target(target: &str) -> Result<String, String> {
     let Some((host, port_str)) = trimmed.rsplit_once(':') else {
         return Err("Ping target must include a port (e.g. 1.1.1.1:443)".into());
     };
-    if host.is_empty() {
-        return Err("Ping host cannot be empty".into());
+    if host.is_empty() || !(host.chars().all(|c|c.is_ascii_alphanumeric() || matches!(c,'.'|'-')) || host.strip_prefix('[').and_then(|v|v.strip_suffix(']')).is_some_and(|v|v.parse::<std::net::Ipv6Addr>().is_ok())) {
+        return Err("Use a hostname or IP address without a URL path".into());
     }
     let port: u16 = port_str
         .parse()
@@ -773,7 +776,7 @@ mod tests {
     fn fullscreen_behavior_defaults_and_legacy_migration() {
         assert_eq!(
             AppSettings::default().resolved_fullscreen_behavior(),
-            FullscreenBehavior::AutoHide
+            FullscreenBehavior::Hide
         );
 
         let mut legacy_hide = serde_json::to_value(AppSettings::default()).unwrap();

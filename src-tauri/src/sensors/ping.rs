@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 const ICMP_TIMEOUT_MS: u32 = 2500;
 const HTTP_TIMEOUT_MS: u64 = 3000;
 const TCP_TIMEOUT_MS: u64 = 2500;
-const HTTP_PROBE_URL: &str = "http://cp.cloudflare.com/generate_204";
 
 // ===== HELPERS =====
 pub fn extract_ping_host(target: &str) -> String {
@@ -36,26 +35,132 @@ fn resolve_ipv4(host: &str) -> Result<Ipv4Addr, String> {
 }
 
 // ===== CORE LOGIC =====
-/// Executes a ping probe using the selected strategy so latency stays available
-/// on direct links, TUN VPNs, and Proxifier/SOCKS5 proxy setups.
-pub fn run_ping_probe(mode: PingMode, target: &str) -> SensorReading<f64> {
+pub fn run_ping_probe(mode: PingMode, target: &str) -> (String, SensorReading<f64>) {
     let host = extract_ping_host(target);
-    let result = match mode {
-        PingMode::Auto => icmp_ping(&host, ICMP_TIMEOUT_MS)
-            .or_else(|_| http_proxy_ping(HTTP_PROBE_URL, HTTP_TIMEOUT_MS)),
-        PingMode::Icmp => icmp_ping(&host, ICMP_TIMEOUT_MS),
-        PingMode::HttpProxy => http_proxy_ping(HTTP_PROBE_URL, HTTP_TIMEOUT_MS),
-        PingMode::Tcp => tcp_ping(target, TCP_TIMEOUT_MS),
+    let (method, result) = match mode {
+        PingMode::Auto => match icmp_ping(&host, ICMP_TIMEOUT_MS) {
+            Ok(ms) => ("ICMP", Ok(ms)),
+            Err(_) => ("TCP", tcp_ping(target, TCP_TIMEOUT_MS)),
+        },
+        PingMode::Icmp => ("ICMP", icmp_ping(&host, ICMP_TIMEOUT_MS)),
+        PingMode::HttpProxy => {
+            let scheme = if target.ends_with(":443") {
+                "https"
+            } else {
+                "http"
+            };
+            (
+                "HTTP HEAD",
+                http_proxy_ping(&format!("{scheme}://{target}/"), HTTP_TIMEOUT_MS),
+            )
+        }
+        PingMode::Tcp => ("TCP", tcp_ping(target, TCP_TIMEOUT_MS)),
     };
+    (
+        method.into(),
+        match result {
+            Ok(ms) => SensorReading::ok(ms, "ms", SensorSource::Win32Api),
+            Err(err) => SensorReading::missing(
+                "ms",
+                SensorAvailability::TemporarilyFailed,
+                SensorSource::Win32Api,
+                Some(err),
+            ),
+        },
+    )
+}
 
-    match result {
-        Ok(ms) => SensorReading::ok(ms.max(0.1), "ms", SensorSource::Win32Api),
-        Err(err) => SensorReading::missing(
-            "ms",
-            SensorAvailability::TemporarilyFailed,
-            SensorSource::Win32Api,
-            Some(err),
-        ),
+type Measurement = (PingMode, String, String, SensorReading<f64>);
+
+/// A single worker owns blocking DNS and probes. Slow lookups never queue more jobs.
+pub struct Probe {
+    rx: Option<std::sync::mpsc::Receiver<Measurement>>,
+    config: Option<(PingMode, String)>,
+    last: Option<(String, SensorReading<f64>)>,
+    started: Option<Instant>,
+    obsolete: bool,
+}
+impl Probe {
+    pub fn new() -> Self {
+        Self {
+            rx: None,
+            config: None,
+            last: None,
+            started: None,
+            obsolete: false,
+        }
+    }
+    pub fn tick(
+        &mut self,
+        mode: PingMode,
+        target: &str,
+        enabled: bool,
+    ) -> (Option<String>, SensorReading<f64>) {
+        let now = Instant::now();
+        let config = enabled.then(|| (mode, target.to_owned()));
+        if self.config != config {
+            self.last = None;
+            self.obsolete = self.rx.is_some();
+            self.config = config;
+            if self.rx.is_none() {
+                self.started = None
+            }
+        }
+        if let Some(rx) = &self.rx {
+            use std::sync::mpsc::TryRecvError;
+            match rx.try_recv() {
+                Ok((m, t, method, reading)) => {
+                    if !self.obsolete
+                        && enabled
+                        && m == mode
+                        && target == t
+                        && self.started.is_some_and(|s| s.elapsed().as_secs() < 8)
+                    {
+                        self.last = Some((method, reading));
+                    }
+                    self.rx = None;
+                }
+                Err(TryRecvError::Disconnected) => self.rx = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if enabled
+            && self.rx.is_none()
+            && self
+                .started
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(2))
+        {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let dest = target.to_owned();
+            self.obsolete = false;
+            self.started = Some(now);
+            self.rx = Some(rx);
+            tauri::async_runtime::spawn_blocking(move || {
+                let (method, result) = run_ping_probe(mode, &dest);
+                let _ = tx.send((mode, dest, method, result));
+            });
+        }
+        if let Some((method, value)) = &self.last {
+            if chrono::Utc::now().timestamp_millis() - value.updated_at_ms < 8000 {
+                return (Some(method.clone()), value.clone());
+            }
+        }
+        let status = if !enabled {
+            "Off"
+        } else if self.last.is_some() || self.started.is_some_and(|s| s.elapsed().as_secs() >= 8) {
+            "Stale"
+        } else {
+            "Measuring"
+        };
+        (
+            None,
+            SensorReading::missing(
+                "ms",
+                SensorAvailability::Unavailable,
+                SensorSource::Win32Api,
+                Some(status.into()),
+            ),
+        )
     }
 }
 
@@ -146,5 +251,37 @@ mod tests {
     fn native_icmp_ping_succeeds_against_loopback() {
         let rtt = icmp_ping("127.0.0.1", 1000).expect("loopback icmp");
         assert!((0.0..1000.0).contains(&rtt));
+    }
+
+    #[test]
+    fn disabled_probe_drops_inflight_reading_even_on_reenable() {
+        let mut probe = Probe::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        probe.rx = Some(rx);
+        probe.started = Some(Instant::now());
+        probe.config = Some((PingMode::Tcp, "localhost:80".into()));
+        let (_, off) = probe.tick(PingMode::Tcp, "localhost:80", false);
+        assert_eq!(off.error.as_deref(), Some("Off"));
+        tx.send((
+            PingMode::Tcp,
+            "localhost:80".into(),
+            "TCP".into(),
+            SensorReading::ok(42., "ms", SensorSource::Win32Api),
+        ))
+        .unwrap();
+        let (_, value) = probe.tick(PingMode::Tcp, "localhost:80", true);
+        assert_eq!(value.value, None);
+        assert_eq!(value.error.as_deref(), Some("Measuring"));
+    }
+    #[test]
+    fn slow_probe_marks_stale_without_queuing_a_second_worker() {
+        let mut probe = Probe::new();
+        let (_tx, rx) = std::sync::mpsc::channel();
+        probe.rx = Some(rx);
+        probe.started = Some(Instant::now() - Duration::from_secs(10));
+        probe.config = Some((PingMode::Icmp, "localhost:80".into()));
+        let (_, value) = probe.tick(PingMode::Icmp, "localhost:80", true);
+        assert_eq!(value.error.as_deref(), Some("Stale"));
+        assert!(probe.rx.is_some());
     }
 }

@@ -6,7 +6,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -29,11 +29,13 @@ const PROTECTED_NETWORK_PROCESS_NAMES: &[&str] = &[
     "winlogon.exe",
     "fontdrvhost.exe",
     "notchflow.exe",
+    "notchflow-personal.exe",
+    "notchflow-monitor.exe",
 ];
 
 const MIN_RATE_ELAPSED_SECS: f64 = 0.15;
-const RULE_PREFIX_OUT: &str = "NotchFlow_Block_Out_";
-const RULE_PREFIX_IN: &str = "NotchFlow_Block_In_";
+const RULE_PREFIX_OUT: &str = "NotchFlowPersonal_Block_Out_";
+const RULE_PREFIX_IN: &str = "NotchFlowPersonal_Block_In_";
 
 // ===== TYPES / ENUMS / INTERFACES =====
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -56,6 +58,7 @@ pub struct NetworkProcessEntry {
 pub struct NetworkProcessSnapshot {
     pub elevated: bool,
     pub etw_active: bool,
+    pub monitor_running: bool,
     pub processes: Vec<NetworkProcessEntry>,
     pub blocked_apps: Vec<NetworkProcessEntry>,
     pub timestamp_ms: i64,
@@ -101,8 +104,8 @@ struct RawProcessSample {
 pub struct NetworkProcessManager {
     db: Arc<Database>,
     elevated: bool,
-    etw_active: Arc<AtomicBool>,
-    pid_counters: Arc<Mutex<HashMap<u32, (u64, u64)>>>,
+    cache: Mutex<Option<(Instant, NetworkProcessSnapshot)>>,
+    pub monitor: Mutex<notchflow_monitor::Client>,
     app_totals: Mutex<HashMap<String, AppTrafficAccum>>,
     last_sample_time: Mutex<Option<Instant>>,
     blocked_apps: Mutex<HashMap<String, BlockedNetworkApp>>,
@@ -265,12 +268,8 @@ fn group_process_samples(
             .get(&key)
             .map(|a| (a.total_rx, a.total_tx))
             .unwrap_or((g.rx_delta, g.tx_delta));
-        let download_bps = rate_divisor
-            .map(|d| (g.rx_delta as f64) / d)
-            .unwrap_or(0.0);
-        let upload_bps = rate_divisor
-            .map(|d| (g.tx_delta as f64) / d)
-            .unwrap_or(0.0);
+        let download_bps = rate_divisor.map(|d| (g.rx_delta as f64) / d).unwrap_or(0.0);
+        let upload_bps = rate_divisor.map(|d| (g.tx_delta as f64) / d).unwrap_or(0.0);
         let is_blocked = blocked_apps.contains_key(&key);
 
         if is_blocked {
@@ -439,18 +438,11 @@ fn build_demo_entries(tick: u64) -> Vec<NetworkProcessEntry> {
 impl NetworkProcessManager {
     pub fn new(db: Arc<Database>) -> Self {
         let elevated = platform::is_process_elevated();
-        let pid_counters = Arc::new(Mutex::new(HashMap::new()));
-        let etw_active = Arc::new(AtomicBool::new(false));
-
-        if elevated {
-            platform::start_etw_collector(Arc::clone(&pid_counters), Arc::clone(&etw_active));
-        }
-
         Self {
             db,
             elevated,
-            etw_active,
-            pid_counters,
+            cache: Mutex::new(None),
+            monitor: Mutex::default(),
             app_totals: Mutex::new(HashMap::new()),
             last_sample_time: Mutex::new(None),
             blocked_apps: Mutex::new(HashMap::new()),
@@ -476,26 +468,16 @@ impl NetworkProcessManager {
             return;
         }
 
-        if persist_blocks {
-            if let Ok(mut guard) = self.blocked_apps.lock() {
-                for app in persisted {
-                    guard.insert(app.app_key.clone(), app);
-                }
+        let mut guard = self.blocked_apps.lock().unwrap_or_else(|e| e.into_inner());
+        for app in persisted {
+            if !persist_blocks
+                && self.elevated
+                && platform::delete_firewall_rules(&app.rule_hash).is_ok()
+                && self.db.delete_blocked_network_app(&app.app_key).is_ok()
+            {
+                continue;
             }
-        } else {
-            // Prior session exited unexpectedly or persistence is disabled; remove stale rules.
-            if self.elevated {
-                for app in &persisted {
-                    let _ = platform::delete_firewall_rules(&app.rule_hash);
-                }
-            }
-            if let Err(err) = self.db.clear_blocked_network_apps() {
-                logging::warn(
-                    "net_processes",
-                    "Failed to clear stale blocked network apps table",
-                    Some(&err),
-                );
-            }
+            guard.insert(app.app_key.clone(), app);
         }
     }
 
@@ -504,19 +486,31 @@ impl NetworkProcessManager {
             return self.demo_snapshot();
         }
 
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, data)) = &*cache {
+            if at.elapsed().as_millis() < 850 {
+                return data.clone();
+            }
+        }
         let now = Instant::now();
         let elapsed_secs = {
-            let mut last_guard = self.last_sample_time.lock().unwrap_or_else(|e| e.into_inner());
+            let mut last_guard = self
+                .last_sample_time
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let elapsed = last_guard.map(|prev| now.duration_since(prev).as_secs_f64());
             *last_guard = Some(now);
             elapsed
         };
 
-        // Drain ETW byte deltas accumulated since the previous snapshot.
-        let etw_deltas: HashMap<u32, (u64, u64)> = {
-            let mut guard = self.pid_counters.lock().unwrap_or_else(|e| e.into_inner());
-            std::mem::take(&mut *guard)
-        };
+        let mut monitor = self.monitor.lock().unwrap_or_else(|e| e.into_inner());
+        let received = monitor.sample();
+        let etw_active = received.is_some();
+        let (elapsed_secs, etw_deltas) = received
+            .map(|(dt, map)| (Some(dt), map))
+            .unwrap_or_else(|| (elapsed_secs, HashMap::new()));
+        let monitor_running = monitor.running();
+        drop(monitor);
 
         let socket_counts = platform::enumerate_socket_counts();
         let mut active_pids: HashSet<u32> = socket_counts.keys().copied().collect();
@@ -527,7 +521,7 @@ impl NetworkProcessManager {
             let mut sys = self.sys.lock().unwrap_or_else(|e| e.into_inner());
             let pid_list: Vec<Pid> = active_pids.iter().map(|&p| Pid::from_u32(p)).collect();
             if !pid_list.is_empty() {
-                let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
+                let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always);
                 sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pid_list), true, kind);
             }
 
@@ -574,16 +568,24 @@ impl NetworkProcessManager {
             )
         };
 
-        NetworkProcessSnapshot {
+        let result = NetworkProcessSnapshot {
             elevated: self.elevated,
-            etw_active: self.etw_active.load(Ordering::SeqCst),
+            etw_active,
+            monitor_running,
             processes,
             blocked_apps,
             timestamp_ms: Utc::now().timestamp_millis(),
-        }
+        };
+        *cache = Some((Instant::now(), result.clone()));
+        result
     }
 
-    pub fn kill_app(&self, app_key: &str, demo_mode: bool) -> Result<NetworkActionResult, String> {
+    pub fn kill_app(
+        &self,
+        app_key: &str,
+        demo_mode: bool,
+        confirmed: &[u32],
+    ) -> Result<NetworkActionResult, String> {
         let normalized_key = app_key.trim().to_ascii_lowercase();
         if normalized_key.is_empty() {
             return Err("Invalid application identifier".into());
@@ -596,7 +598,7 @@ impl NetworkProcessManager {
         let current_pid = std::process::id();
         let pids_to_kill: Vec<u32> = {
             let mut sys = self.sys.lock().unwrap_or_else(|e| e.into_inner());
-            let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
+            let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always);
             sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
 
             let mut matched = Vec::new();
@@ -607,7 +609,9 @@ impl NetworkProcessManager {
                 let key = normalize_app_key(&name, path.as_deref());
                 if key == normalized_key {
                     if is_network_protected_process(&[raw_pid], current_pid, &name) {
-                        return Err(format!("Process '{name}' is protected and cannot be terminated"));
+                        return Err(format!(
+                            "Process '{name}' is protected and cannot be terminated"
+                        ));
                     }
                     matched.push(raw_pid);
                 }
@@ -619,11 +623,14 @@ impl NetworkProcessManager {
             return Err("No running processes found for this application".into());
         }
 
-        let killed = platform::terminate_pids(&pids_to_kill);
+        if confirmed.len() != pids_to_kill.len()
+            || !pids_to_kill.iter().all(|p| confirmed.contains(p))
+        {
+            return Err("Process list changed. Review the current target.".into());
+        }
+        let killed = platform::terminate_pids(&pids_to_kill, &normalized_key);
         if killed == 0 {
-            return Err(
-                "Unable to terminate process (try running NotchFlow as Administrator)".into(),
-            );
+            return Err("Access denied or the process has changed".into());
         }
 
         logging::info(
@@ -661,7 +668,7 @@ impl NetworkProcessManager {
         let current_pid = std::process::id();
         let (display_name, exe_path, pids_to_drop) = {
             let mut sys = self.sys.lock().unwrap_or_else(|e| e.into_inner());
-            let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
+            let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always);
             sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
 
             let mut matched_pids = Vec::new();
@@ -675,7 +682,9 @@ impl NetworkProcessManager {
                 let key = normalize_app_key(&name, path.as_deref());
                 if key == normalized_key {
                     if is_network_protected_process(&[raw_pid], current_pid, &name) {
-                        return Err(format!("Process '{name}' is protected and cannot be blocked"));
+                        return Err(format!(
+                            "Process '{name}' is protected and cannot be blocked"
+                        ));
                     }
                     matched_pids.push(raw_pid);
                     if found_path.is_none() {
@@ -774,7 +783,7 @@ impl NetworkProcessManager {
             blocked
                 .get(&normalized_key)
                 .map(|b| b.rule_hash.clone())
-                .unwrap_or_else(|| compute_rule_hash(&normalized_key))
+                .ok_or("Unknown block record")?
         };
 
         platform::delete_firewall_rules(&rule_hash)?;
@@ -803,35 +812,26 @@ impl NetworkProcessManager {
     }
 
     pub fn cleanup_on_exit(&self, persist_blocks: bool) {
-        platform::stop_etw_collector(&self.etw_active);
+        self.monitor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stop();
 
         if persist_blocks {
             return;
         }
 
         let to_remove: Vec<BlockedNetworkApp> = {
-            let mut guard = self.blocked_apps.lock().unwrap_or_else(|e| e.into_inner());
-            guard.drain().map(|(_, v)| v).collect()
+            let guard = self.blocked_apps.lock().unwrap_or_else(|e| e.into_inner());
+            guard.values().cloned().collect()
         };
 
         if self.elevated {
             for app in &to_remove {
-                if let Err(err) = platform::delete_firewall_rules(&app.rule_hash) {
-                    logging::warn(
-                        "net_processes",
-                        &format!("Failed to delete firewall rule on exit for {}", app.display_name),
-                        Some(&err),
-                    );
+                if platform::delete_firewall_rules(&app.rule_hash).is_ok() {
+                    let _ = self.db.delete_blocked_network_app(&app.app_key);
                 }
             }
-        }
-
-        if let Err(err) = self.db.clear_blocked_network_apps() {
-            logging::warn(
-                "net_processes",
-                "Failed to clear blocked network apps on exit",
-                Some(&err),
-            );
         }
     }
 
@@ -865,6 +865,7 @@ impl NetworkProcessManager {
         NetworkProcessSnapshot {
             elevated: true,
             etw_active: true,
+            monitor_running: false,
             processes,
             blocked_apps,
             timestamp_ms: Utc::now().timestamp_millis(),
@@ -942,37 +943,16 @@ impl NetworkProcessManager {
     }
 }
 
-pub fn relaunch_as_admin() -> Result<(), String> {
-    platform::relaunch_as_admin()
-}
-
-pub fn wait_for_parent_exit_if_requested() {
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--wait-pid" {
-            if let Some(pid_str) = args.next() {
-                if let Ok(pid) = pid_str.parse::<u32>() {
-                    platform::wait_for_pid_exit(pid, 3000);
-                }
-            }
-            break;
-        }
-    }
-}
-
 // ===== WINDOWS IMPLEMENTATION =====
 #[cfg(windows)]
 mod platform {
     use super::firewall_rule_names;
-    use crate::logging;
     use std::collections::{HashMap, HashSet};
     use std::ffi::c_void;
     use std::mem::size_of;
     use std::os::windows::process::CommandExt;
     use std::process::Command;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex, OnceLock};
-    use windows::core::{GUID, PCWSTR, PWSTR};
+
     use windows::Win32::Foundation::{
         CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HANDLE,
     };
@@ -986,116 +966,18 @@ mod platform {
     use windows::Win32::Security::{
         GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
     };
-    use windows::Win32::System::Diagnostics::Etw::{
-        ControlTraceW, EnableTraceEx2, OpenTraceW, ProcessTrace, StartTraceW, CONTROLTRACE_HANDLE,
-        EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP,
-        EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE,
-        PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME,
-    };
     use windows::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcess, OpenProcessToken, TerminateProcess, WaitForSingleObject,
-        PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+        GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
+        TerminateProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
     };
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const WNODE_FLAG_TRACED_GUID: u32 = 0x0002_0000;
-    const TRACE_LEVEL_INFORMATION: u8 = 4;
-    const ETW_SESSION_NAME: &str = "NotchFlowNetTrace";
-
-    // Microsoft-Windows-Kernel-Network: {7dd42a49-5329-4832-8dfd-43d979153a88}
-    const KERNEL_NETWORK_GUID: GUID = GUID::from_u128(0x7dd42a49_5329_4832_8dfd_43d979153a88);
-
-    // Event IDs from Microsoft-Windows-Kernel-Network
-    const EVT_TCPV4_SEND: u16 = 10;
-    const EVT_TCPV4_RECV: u16 = 11;
-    const EVT_TCPV6_SEND: u16 = 26;
-    const EVT_TCPV6_RECV: u16 = 27;
-    const EVT_UDPV4_SEND: u16 = 42;
-    const EVT_UDPV4_RECV: u16 = 43;
-    const EVT_UDPV6_SEND: u16 = 58;
-    const EVT_UDPV6_RECV: u16 = 59;
-
-    static ETW_COUNTERS: OnceLock<Arc<Mutex<HashMap<u32, (u64, u64)>>>> = OnceLock::new();
-
     struct OwnedHandle(HANDLE);
     impl Drop for OwnedHandle {
         fn drop(&mut self) {
             if !self.0.is_invalid() {
                 unsafe {
                     let _ = CloseHandle(self.0);
-                }
-            }
-        }
-    }
-
-    fn to_wide_null(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    fn alloc_trace_properties(session_wide: &[u16]) -> (Vec<u64>, u32) {
-        let props_size = size_of::<EVENT_TRACE_PROPERTIES>();
-        let name_bytes = session_wide.len() * size_of::<u16>();
-        let total_bytes = props_size + name_bytes + 16;
-        let qwords = (total_bytes + 7) / 8;
-        let mut buf = vec![0u64; qwords];
-        let props_ptr = buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES;
-        unsafe {
-            (*props_ptr).Wnode.BufferSize = (qwords * 8) as u32;
-            (*props_ptr).Wnode.Flags = WNODE_FLAG_TRACED_GUID;
-            (*props_ptr).Wnode.ClientContext = 1; // QPC timestamps
-            (*props_ptr).LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
-            (*props_ptr).LoggerNameOffset = props_size as u32;
-            let dst = (buf.as_mut_ptr() as *mut u8).add(props_size) as *mut u16;
-            std::ptr::copy_nonoverlapping(session_wide.as_ptr(), dst, session_wide.len());
-        }
-        (buf, (qwords * 8) as u32)
-    }
-
-    unsafe extern "system" fn event_record_callback(record: *mut EVENT_RECORD) {
-        if record.is_null() {
-            return;
-        }
-        let rec = &*record;
-        if rec.EventHeader.ProviderId != KERNEL_NETWORK_GUID {
-            return;
-        }
-        let id = rec.EventHeader.EventDescriptor.Id;
-        let is_send = matches!(
-            id,
-            EVT_TCPV4_SEND | EVT_TCPV6_SEND | EVT_UDPV4_SEND | EVT_UDPV6_SEND
-        );
-        let is_recv = matches!(
-            id,
-            EVT_TCPV4_RECV | EVT_TCPV6_RECV | EVT_UDPV4_RECV | EVT_UDPV6_RECV
-        );
-        if !is_send && !is_recv {
-            return;
-        }
-        if rec.UserData.is_null() || rec.UserDataLength < 8 {
-            return;
-        }
-
-        let data = std::slice::from_raw_parts(rec.UserData as *const u8, rec.UserDataLength as usize);
-        let payload_pid = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
-        let size = u32::from_le_bytes([data[4], data[5], data[6], data[7]]) as u64;
-        if size == 0 {
-            return;
-        }
-
-        let pid = if payload_pid != 0 {
-            payload_pid
-        } else {
-            rec.EventHeader.ProcessId
-        };
-        if let Some(counters) = ETW_COUNTERS.get() {
-            if let Ok(mut map) = counters.try_lock() {
-                let entry = map.entry(pid).or_insert((0, 0));
-                if is_recv {
-                    entry.0 = entry.0.saturating_add(size);
-                } else {
-                    entry.1 = entry.1.saturating_add(size);
                 }
             }
         }
@@ -1119,105 +1001,6 @@ mod platform {
             )
         };
         ok.is_ok() && elevation.TokenIsElevated != 0
-    }
-
-    pub fn start_etw_collector(
-        counters: Arc<Mutex<HashMap<u32, (u64, u64)>>>,
-        active: Arc<AtomicBool>,
-    ) {
-        let _ = ETW_COUNTERS.set(counters);
-        let session_wide = to_wide_null(ETW_SESSION_NAME);
-
-        // Stop any stale session left over from a prior crash.
-        let (mut stop_buf, _) = alloc_trace_properties(&session_wide);
-        unsafe {
-            let _ = ControlTraceW(
-                CONTROLTRACE_HANDLE::default(),
-                PCWSTR(session_wide.as_ptr()),
-                stop_buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES,
-                EVENT_TRACE_CONTROL_STOP,
-            );
-        }
-
-        let (mut start_buf, _) = alloc_trace_properties(&session_wide);
-        let mut session_handle = CONTROLTRACE_HANDLE::default();
-        let start_err = unsafe {
-            StartTraceW(
-                &mut session_handle,
-                PCWSTR(session_wide.as_ptr()),
-                start_buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES,
-            )
-        };
-        if start_err != ERROR_SUCCESS {
-            logging::warn(
-                "net_processes",
-                "Failed to start ETW network trace session",
-                Some(&format!("Win32 error {}", start_err.0)),
-            );
-            return;
-        }
-
-        let enable_err = unsafe {
-            EnableTraceEx2(
-                session_handle,
-                &KERNEL_NETWORK_GUID,
-                EVENT_CONTROL_CODE_ENABLE_PROVIDER.0,
-                TRACE_LEVEL_INFORMATION,
-                u64::MAX,
-                0,
-                0,
-                None,
-            )
-        };
-        if enable_err != ERROR_SUCCESS {
-            logging::warn(
-                "net_processes",
-                "Failed to enable Microsoft-Windows-Kernel-Network ETW provider",
-                Some(&format!("Win32 error {}", enable_err.0)),
-            );
-            stop_etw_collector(&active);
-            return;
-        }
-
-        active.store(true, Ordering::SeqCst);
-        let active_flag = Arc::clone(&active);
-
-        let _ = std::thread::Builder::new()
-            .name("notchflow-net-etw".into())
-            .spawn(move || {
-                let mut logger_name = to_wide_null(ETW_SESSION_NAME);
-                let mut logfile = EVENT_TRACE_LOGFILEW::default();
-                logfile.LoggerName = PWSTR(logger_name.as_mut_ptr());
-                logfile.Anonymous1.ProcessTraceMode =
-                    PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
-                logfile.Anonymous2.EventRecordCallback = Some(event_record_callback);
-
-                let trace_handle = unsafe { OpenTraceW(&mut logfile) };
-                if trace_handle.Value == u64::MAX {
-                    active_flag.store(false, Ordering::SeqCst);
-                    return;
-                }
-
-                let handles = [trace_handle];
-                let _ = unsafe { ProcessTrace(&handles, None, None) };
-                active_flag.store(false, Ordering::SeqCst);
-            });
-    }
-
-    pub fn stop_etw_collector(active: &AtomicBool) {
-        if !active.swap(false, Ordering::SeqCst) {
-            return;
-        }
-        let session_wide = to_wide_null(ETW_SESSION_NAME);
-        let (mut stop_buf, _) = alloc_trace_properties(&session_wide);
-        unsafe {
-            let _ = ControlTraceW(
-                CONTROLTRACE_HANDLE::default(),
-                PCWSTR(session_wide.as_ptr()),
-                stop_buf.as_mut_ptr() as *mut EVENT_TRACE_PROPERTIES,
-                EVENT_TRACE_CONTROL_STOP,
-            );
-        }
     }
 
     fn count_tcp_family(family: u32, counts: &mut HashMap<u32, u32>) {
@@ -1275,9 +1058,8 @@ mod platform {
 
     fn count_udp_family(family: u32, counts: &mut HashMap<u32, u32>) {
         let mut size = 0u32;
-        let first = unsafe {
-            GetExtendedUdpTable(None, &mut size, false, family, UDP_TABLE_OWNER_PID, 0)
-        };
+        let first =
+            unsafe { GetExtendedUdpTable(None, &mut size, false, family, UDP_TABLE_OWNER_PID, 0) };
         if first != ERROR_INSUFFICIENT_BUFFER.0 && first != ERROR_SUCCESS.0 {
             return;
         }
@@ -1391,11 +1173,33 @@ mod platform {
         dropped
     }
 
-    pub fn terminate_pids(pids: &[u32]) -> u32 {
+    pub fn terminate_pids(pids: &[u32], expected: &str) -> u32 {
         let mut killed = 0u32;
         for &pid in pids {
-            if let Ok(raw) = unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) } {
+            if let Ok(raw) = unsafe {
+                OpenProcess(
+                    PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    false,
+                    pid,
+                )
+            } {
                 let handle = OwnedHandle(raw);
+                let mut buf = vec![0u16; 32768];
+                let mut len = buf.len() as u32;
+                if unsafe {
+                    QueryFullProcessImageNameW(
+                        handle.0,
+                        PROCESS_NAME_WIN32,
+                        windows::core::PWSTR(buf.as_mut_ptr()),
+                        &mut len,
+                    )
+                }
+                .is_err()
+                    || !String::from_utf16_lossy(&buf[..len as usize])
+                        .eq_ignore_ascii_case(expected)
+                {
+                    continue;
+                }
                 if unsafe { TerminateProcess(handle.0, 1) }.is_ok() {
                     killed = killed.saturating_add(1);
                 }
@@ -1490,44 +1294,7 @@ mod platform {
             "rule".into(),
             format!("name={in_name}"),
         ]);
-        if out_res.is_ok() || in_res.is_ok() {
-            Ok(())
-        } else {
-            out_res
-        }
-    }
-
-    pub fn relaunch_as_admin() -> Result<(), String> {
-        let exe = std::env::current_exe()
-            .map_err(|e| format!("Failed to locate executable: {e}"))?;
-        let exe_wide = to_wide_null(&exe.to_string_lossy());
-        let verb_wide = to_wide_null("runas");
-        let args_wide = to_wide_null(&format!("--wait-pid {}", std::process::id()));
-
-        let res = unsafe {
-            ShellExecuteW(
-                None,
-                PCWSTR(verb_wide.as_ptr()),
-                PCWSTR(exe_wide.as_ptr()),
-                PCWSTR(args_wide.as_ptr()),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        if (res.0 as isize) > 32 {
-            Ok(())
-        } else {
-            Err("Administrator elevation was cancelled or denied".into())
-        }
-    }
-
-    pub fn wait_for_pid_exit(pid: u32, timeout_ms: u32) {
-        if let Ok(raw) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
-            let handle = OwnedHandle(raw);
-            unsafe {
-                let _ = WaitForSingleObject(handle.0, timeout_ms);
-            }
-        }
+        out_res.and(in_res)
     }
 }
 
@@ -1535,25 +1302,17 @@ mod platform {
 #[cfg(not(windows))]
 mod platform {
     use std::collections::HashMap;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::{Arc, Mutex};
 
     pub fn is_process_elevated() -> bool {
         false
     }
-    pub fn start_etw_collector(
-        _counters: Arc<Mutex<HashMap<u32, (u64, u64)>>>,
-        _active: Arc<AtomicBool>,
-    ) {
-    }
-    pub fn stop_etw_collector(_active: &AtomicBool) {}
     pub fn enumerate_socket_counts() -> HashMap<u32, u32> {
         HashMap::new()
     }
     pub fn drop_tcp_connections_for_pids(_target_pids: &[u32]) -> u32 {
         0
     }
-    pub fn terminate_pids(_pids: &[u32]) -> u32 {
+    pub fn terminate_pids(_pids: &[u32], _expected: &str) -> u32 {
         0
     }
     pub fn add_firewall_block_rules(_exe_path: &str, _rule_hash: &str) -> Result<(), String> {
@@ -1562,10 +1321,6 @@ mod platform {
     pub fn delete_firewall_rules(_rule_hash: &str) -> Result<(), String> {
         Ok(())
     }
-    pub fn relaunch_as_admin() -> Result<(), String> {
-        Err("UAC elevation is only supported on Windows".into())
-    }
-    pub fn wait_for_pid_exit(_pid: u32, _timeout_ms: u32) {}
 }
 
 // ===== TESTS =====
@@ -1574,16 +1329,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn two_network_viewers_share_a_read() {
+        let manager = NetworkProcessManager::new(Arc::new(Database::open_in_memory().unwrap()));
+        let first = manager.snapshot(false);
+        let second = manager.snapshot(false);
+        assert_eq!(first, second);
+        assert!(!first.etw_active);
+    }
+
+    #[test]
     fn protected_process_detection_covers_system_and_self() {
         let self_pid = 12345;
         assert!(is_network_protected_process(&[0], self_pid, "anything.exe"));
         assert!(is_network_protected_process(&[4], self_pid, "System"));
-        assert!(is_network_protected_process(&[self_pid], self_pid, "myapp.exe"));
-        assert!(is_network_protected_process(&[888], self_pid, "svchost.exe"));
+        assert!(is_network_protected_process(
+            &[self_pid],
+            self_pid,
+            "myapp.exe"
+        ));
+        assert!(is_network_protected_process(
+            &[888],
+            self_pid,
+            "svchost.exe"
+        ));
         assert!(is_network_protected_process(&[888], self_pid, "LSASS.EXE"));
-        assert!(is_network_protected_process(&[888], self_pid, "NotchFlow.exe"));
-        assert!(!is_network_protected_process(&[888], self_pid, "chrome.exe"));
-        assert!(!is_network_protected_process(&[888, 889], self_pid, "discord.exe"));
+        assert!(is_network_protected_process(
+            &[888],
+            self_pid,
+            "NotchFlow.exe"
+        ));
+        assert!(!is_network_protected_process(
+            &[888],
+            self_pid,
+            "chrome.exe"
+        ));
+        assert!(!is_network_protected_process(
+            &[888, 889],
+            self_pid,
+            "discord.exe"
+        ));
     }
 
     #[test]
@@ -1664,8 +1448,8 @@ mod tests {
         let manager = NetworkProcessManager {
             db,
             elevated: false,
-            etw_active: Arc::new(AtomicBool::new(false)),
-            pid_counters: Arc::new(Mutex::new(HashMap::new())),
+            cache: Mutex::default(),
+            monitor: Mutex::default(),
             app_totals: Mutex::new(HashMap::new()),
             last_sample_time: Mutex::new(None),
             blocked_apps: Mutex::new(HashMap::new()),
@@ -1679,11 +1463,13 @@ mod tests {
         assert!(snap1.blocked_apps.is_empty());
 
         let svchost_key = r"c:\windows\system32\svchost.exe";
-        assert!(manager.kill_app(svchost_key, true).is_err());
+        assert!(manager.kill_app(svchost_key, true, &[]).is_err());
         assert!(manager.disconnect_app(svchost_key, true).is_err());
 
         let discord_key = r"c:\users\demo\appdata\local\discord\app-1.0\discord.exe";
-        manager.disconnect_app(discord_key, true).expect("disconnect");
+        manager
+            .disconnect_app(discord_key, true)
+            .expect("disconnect");
         let snap2 = manager.snapshot(true);
         assert_eq!(snap2.blocked_apps.len(), 1);
         assert_eq!(snap2.blocked_apps[0].app_key, discord_key);
@@ -1695,7 +1481,7 @@ mod tests {
         assert!(snap3.processes.iter().any(|p| p.app_key == discord_key));
 
         let steam_key = r"c:\program files (x86)\steam\steam.exe";
-        manager.kill_app(steam_key, true).expect("kill steam");
+        manager.kill_app(steam_key, true, &[]).expect("kill steam");
         let snap4 = manager.snapshot(true);
         assert!(!snap4.processes.iter().any(|p| p.app_key == steam_key));
     }

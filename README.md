@@ -1,102 +1,70 @@
-# NotchFlow
+# FatFlow 1.4.1
 
-**English** | [فارسی (Persian)](README.fa.md)
+A Windows hardware monitor based on [Prot0nX/NotchFlow 1.3.0](https://github.com/Prot0nX/NotchFlow/tree/b634d1d0e3e55c545fa13960f166f171b1570592). This local x64 candidate has its own identity and data directory. Standard mode works without administrator access. The optional privileged monitor is disabled in this unsigned package.
 
-**A dynamic, real-time hardware monitoring notch and dual-skin analytics studio for Windows 10 & 11.**
+[فارسی](README.fa.md) · [Verification](docs/verification.md) · [Install, migrate and recover](docs/operations.md) · [Source conventions](AGENTS.md)
 
-Built with **Rust + Tauri 2 + Win32 + Tokio + SQLite** and **React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + Recharts**, NotchFlow reimagines the Dynamic Notch concept (inverse edge fillets and crisp telemetry rings) to monitor **CPU, RAM, GPU, VRAM, FPS, Fan RPM, Power, Ping, Storage, and Battery** with zero administrator privileges required.
+## Studio changes in 1.4.1
 
----
+The four summary tiles share a neutral background. The active chart metric is underlined, the time series uses a soft fill, and missing samples break the line. The decorative slider has been removed. The live sensor table keeps its column headings visible and uses continuous meters.
 
-## Screenshots
+FatFlow keeps the executable name and storage identifiers from NotchFlow Personal 1.4.0 to retain preferences. Quit that build before starting FatFlow. Both can coexist with the original upstream NotchFlow installation.
 
-### Studio Analytics — English Dark (`Syntrix` Skin)
-![NotchFlow Studio Analytics Overview (English Dark - Syntrix)](assets/screenshots/studio-en-dark-syntrix.png)
+## Daily use
 
-### Dynamic Notch (Compact & Expanded)
-| Compact Notch (Right Edge) | Expanded Hardware Dashboard |
-| :---: | :---: |
-| ![Dynamic Notch Compact](assets/screenshots/notch-compact.png) | ![Dynamic Notch Expanded](assets/screenshots/notch-expanded.png) |
+Hover over the small grip on the right edge for 200 ms. Click a compact metric to open its details. Click the heading to fold it back into the stack. Each CPU bar represents one logical processor. A zero reading leaves the bar empty. The pin keeps the panel open. The chart button opens the selected resource in Studio. The gear opens System. Drag the compact notch along the edge to reposition it. Fullscreen Hide is the default.
 
-### Second Skin, Persian RTL Light Mode & Layout Studio
-| `Carbon Amber` Skin (English Dark) | Persian RTL Light Mode (`Syntrix`) |
-| :---: | :---: |
-| ![Carbon Amber Skin](assets/screenshots/studio-en-dark-carbon.png) | ![Persian RTL Light Mode](assets/screenshots/studio-fa-light-syntrix.png) |
+| Where | What to use it for |
+|---|---|
+| Analytics → Overview | Select one of six components on the motherboard. Inspect opens the corresponding resource. Use Customize to move, size, hide or restore cards. |
+| Inspect | Check live readings and recent samples. CPU and RAM rankings describe current activity only. RAM cleanup requires confirmation here. |
+| Inspect → NET | Select Auto or pin one Windows interface. Compare adapters separately. Enable ping explicitly. |
+| Analytics → Network | View system-wide app socket counts. Per-app bandwidth needs the verified package described in the [runbook](docs/operations.md). |
+| Design | Edit widgets, colors, layout, position, size and monitor. |
+| System | Apply or import profiles, set alerts, configure the probe and adjust behavior. |
 
-| Design & Layout Studio (Persian RTL Dark) |
-| :---: |
-| ![Design Studio Persian RTL](assets/screenshots/studio-design-fa.png) |
+![Expanded notch with simulated telemetry](docs/screens/notch-en.png)
 
----
+![Studio overview with interactive hardware topology, simulated readings](docs/screens/studio-en.png)
 
-## Key Features (`v1.1.0`)
+![Network inspection with separate adapter readings, simulated data](docs/screens/network-en.png)
 
-- **Win32 Dynamic Notch Engine**
-  - 9 anchor positions (`top_left`, `top_center`, `top_right`, `left_edge`, `right_edge`, `bottom_left`, `bottom_center`, `bottom_right`, `custom_floating`) with mixed-DPI multi-monitor support (`100%–200%`).
-  - True `Always on Top` Win32 watchdog (`HWND_NOTOPMOST` / `HWND_TOPMOST`), **Auto-Hide (Show on Hover)** with temporary alert reveal, fullscreen app auto-hide, adaptive click-through (`30ms/120ms`), System Tray, non-admin Autostart (`HKCU`), and single-instance guard.
-- **Zero-Admin Hardware Telemetry**
-  - Real-time CPU (total & per-core load, clocks, temperature, package temp, power), RAM (usage, available, pressure), multi-GPU via **DXGI** + dynamic **`nvml.dll`** (load, temp, VRAM, core/mem clocks, fan, power), Storage (capacity, R/W throughput, activity, temp), FPS, Fan RPM, and Battery (%, charge/discharge rate, Wh, remaining time).
-  - Accurate network throughput from **B/bps up to GB/s & Gbps** plus multi-mode **Ping** (`Auto / ICMP / HTTP Proxy / TCP`) that keeps working through Proxifier & VPNs.
-  - Optional loopback-only **LibreHardwareMonitor** bridge (`127.0.0.1` / `localhost` only, SSRF-guarded), **Demo Mode**, and honest `N/A` reporting (never fabricates missing sensors).
-- **Unified 3-Page, Dual-Skin Studio**
-  - Maximized single-window workspace combining **Analytics**, **Design** (`Layout Editor` + `Appearance` + `Position`), and **System** (`Profiles` + `Alerts` + `Monitoring` + `Behavior`).
-  - Two complete skins (**Syntrix** Emerald-Obsidian / Architectural Alabaster & **Carbon Amber** Matte Carbon / Warm Sand), each with independent **Dark / Light** workspace theming, offline bundled **Vazirmatn** font, and full **English / Persian (RTL)** localization.
-- **Interactive Analytics & 3D ATX Hardware Topology**
-  - Anatomically accurate **3D isometric animated ATX motherboard** with spinning dual GPU fans driven by live load/RPM, seamless looping data/power pulses on PCB traces, Cat6A network cable, and 24-pin ATX harness, plus `prefers-reduced-motion` support.
-  - 3 comprehensive customizable views:
-    - **Overview:** Capacity gauge, live KPIs, 3D topology, live sensor ruler, telemetry chart, live status baselines, per-core CPU breakdown, and RAM/VRAM/Drive breakdown.
-    - **Charts:** 12-column chart matrix with **Min / Avg / Max** stats and single-chart **Expand** mode across `1m`, `5m`, `30m`, `1h`, and `24h` SQLite-aggregated windows.
-    - **Sensors:** Hardware profile summary, searchable & category-filterable HWiNFO-style sensor monitor (with source & availability badges), detailed drives/network interfaces tables, and recent alerts log.
-  - **Customize Layout Mode:** Drag & Drop reordering, RTL/LTR-aware move arrows, per-widget **Width (`1/3`, `1/2`, `2/3`, `Full`)** & **Height (`S`, `M`, `L`)** resizing, hide/restore tray, Reset to Default, and **smart 12-column row auto-fill** persisted in **SQLite (`AppSettings.analytics_layout`)**.
-- **Visual Layout Editor, Alerts & 7 Built-in Profiles**
-  - **17 customizable widgets** with Drag & Drop reordering, `Ring / Value / Bar` styles, `SM / MD / LG` sizes, multiple layouts, and auto-fit **Live Preview**.
-  - **6 alert rules** with warning/critical escalation, cooldown suppression, native `MessageBeep` sound, Windows Toast notifications, and temporary notch expand.
-  - **7 built-in profiles** (`Minimal`, `Gaming`, `Productivity`, `Performance`, `Temperature`, `Network`, `Custom`) with safe JSON Import/Export.
-- **Adaptive Click-to-Clean RAM & Optional Auto-Clean**
-  - Single-click directly on the **RAM** widget in the compact notch (or via the **Clean RAM** button inside the expanded dashboard) to safely trim idle user working sets without UAC — and automatically flush the modified page list & low-priority standby list when running elevated.
-  - Protects critical Windows processes and NotchFlow itself, enforces anti-spam cooldowns (`5s` manual, `30–3600s` auto), displays a 3-second freed-memory feedback badge (e.g., `-1.2 GB`), and includes optional **RAM Auto-Clean** threshold controls inside Studio → Behavior.
+## How readings work
 
----
+Rust owns the sensor loop, alert evaluation, SQLite history and native window control. The React notch and Studio share one timestamped snapshot. Native network counters are sampled once per interval using Windows interface IDs and monotonic elapsed time. Auto prioritizes a connected physical adapter and route information. A busy tunnel does not add a second copy of its traffic. A missing pin stays unavailable until the device returns or Auto is selected.
 
-## Release `v1.1.0` (Windows x64)
+Ping defaults to off. System accepts a host and port such as `1.1.1.1:443`. Auto tries an IPv4 ICMP echo, then a TCP connection to the same target. HTTP sends HEAD to the root path, using HTTPS on port 443. TCP and HTTP times measure different operations from ICMP. Pinning a counter does not reroute a probe. No public target is contacted for latency while ping is off.
 
-Download the installer from the **[GitHub Releases](https://github.com/Prot0nX/NotchFlow/releases/tag/v1.1.0)** page.
+Hardware availability varies. A thermal zone is not a CPU package sensor. Disk I/O represents the system, while usage and free space belong to the selected volume. Desktop presentation rates are not a benchmark of game FPS. History has gaps during unavailable intervals and device changes. Process and socket data are sampled on demand and are not written to telemetry history.
 
-| Artifact | Size | SHA-256 |
-| --- | --- | --- |
-| `src-tauri/target/release/bundle/nsis/NotchFlow_1.1.0_x64-setup.exe` | `3.54 MiB` (`3,714,095` bytes) | `5EB354D26E0473A99B4063B7ABE0D74113DF2865C2B55A8ACFEE6E4653476B6E` |
-| `src-tauri/target/release/notchflow.exe` | `10.21 MiB` (`10,704,896` bytes) | `493BE6CC7ED7A41B92D6A81475C75316708FBF7427E5508DAF81C616540C617A` |
+## Develop on Windows x64
 
-> **Note:** The NSIS installer runs in `currentUser` mode and does **not** require Administrator privileges. Because this local build is not signed with a commercial EV code-signing certificate, Windows SmartScreen may display a confirmation prompt on first install.
-
----
-
-## Quick Start & Build
+Use the stable MSVC Rust toolchain, Visual Studio Build Tools with C++ and Windows SDK, Node.js with npm, Git and Microsoft Edge WebView2. The lockfiles are authoritative. Tauri downloads NSIS tools the first time a bundle is built. Run from this directory in PowerShell.
 
 ```powershell
-# Install frontend dependencies
-npm install
-
-# Run in development mode (hot reload)
-npm run tauri:dev
-
-# Typecheck & run frontend unit tests (39 tests)
+npm ci
 npm run typecheck
-npm test
-
-# Lint & test Rust backend (51 tests)
-Push-Location src-tauri
-cargo clippy --tests -- -D warnings
-cargo test
-Pop-Location
-
-# Build optimized release binary & NSIS x64 installer
-npm run tauri:build
+npm test -- --maxWorkers=2 --testTimeout=25000
+npm run build
+cargo clippy --locked --manifest-path src-tauri/Cargo.toml --tests -- -D warnings
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+cargo test --locked --manifest-path monitor/Cargo.toml
+cargo clippy --locked --manifest-path monitor/Cargo.toml --all-targets -- -D warnings
+npm run tauri:dev
 ```
 
----
+After exiting dev mode, `npm run tauri:build -- --ci` creates `src-tauri/target/release/notchflow-personal.exe` and the per-user installer under `src-tauri/target/release/bundle/nsis`. The helper is an independent Rust crate. Do not copy it beside the unsigned application. The local browser preview uses fixture data. See [verification](docs/verification.md) for reproduction and limits.
 
-## License & Attributions
+## Source map
 
-Released under the **MIT License** — see [LICENSE](LICENSE).  
-Win32 notch design patterns inspired by `vinzdg/codenotch` and `Im-Midi/codenotch-windows` are documented in [NOTICE.md](NOTICE.md).
+- `src/notch` contains edge interaction, compact widgets and the stacked dashboard.
+- `src/studio` owns navigation, history, customization and device inspection.
+- `src/components` and `src/lib/telemetry.ts` share display logic, graphs, topology and diagnostics.
+- `src-tauri/src/sensors` owns Windows sampling, rate calculation, probing and process rankings.
+- `src-tauri/src/storage` owns settings, profiles, migrations and history.
+- `src-tauri/src/window` owns the overlay, tray, placement, fullscreen behavior and Studio window.
+- `monitor` contains the optional ETW helper and its restricted local client.
+
+## License and attribution
+
+This independent derivative retains the [MIT license](LICENSE) and [upstream notices](NOTICE.md), including the design patterns credited to vinzdg/codenotch and Im-Midi/codenotch-windows.

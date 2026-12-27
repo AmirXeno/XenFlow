@@ -191,6 +191,7 @@ impl HardwareCollector for DemoSensorProvider {
 
         vec![
             NetworkInterfaceMetrics {
+                id: "demo-wifi".into(),
                 name: "Wi-Fi 6E (Demo)".into(),
                 interface_type: "Wi-Fi".into(),
                 connected: true,
@@ -205,6 +206,7 @@ impl HardwareCollector for DemoSensorProvider {
                 ),
             },
             NetworkInterfaceMetrics {
+                id: "demo-ethernet".into(),
                 name: "Ethernet (Demo)".into(),
                 interface_type: "Ethernet".into(),
                 connected: false,

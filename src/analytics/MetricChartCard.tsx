@@ -37,7 +37,6 @@ interface MetricChartCardProps {
   height?: number;
   fillHeight?: boolean;
   highlighted?: boolean;
-  showScrubber?: boolean;
   stats?: ChartStatsSummary;
   expanded?: boolean;
   onToggleExpand?: () => void;
@@ -57,7 +56,6 @@ export function MetricChartCard({
   height = 175,
   fillHeight = false,
   highlighted = false,
-  showScrubber = false,
   stats,
   expanded = false,
   onToggleExpand,
@@ -70,12 +68,12 @@ export function MetricChartCard({
     series.some((s) => typeof row[s.key] === 'number' && Number.isFinite(row[s.key])),
   );
 
-  const areaWrapperClass = fillHeight ? 'min-h-[120px] flex-1 w-full' : 'w-full';
+  const areaWrapperClass = fillHeight ? 'min-h-0 min-w-0 flex-1 w-full' : 'w-full';
   const areaWrapperStyle = fillHeight ? undefined : { height };
 
   return (
     <section
-      className={`ws-card flex min-h-0 flex-col p-3.5 ${fillHeight ? 'h-full' : ''} ${
+      className={`ws-card ff-chart flex min-w-0 min-h-0 flex-col p-3.5 ${fillHeight ? 'h-full' : ''} ${
         highlighted ? 'border-[var(--ws-border-strong)] shadow-[var(--ws-accent-glow)]' : ''
       }`}
     >
@@ -97,9 +95,9 @@ export function MetricChartCard({
             ))}
           </div>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <div className="ff-chart-tools">
           {stats && (
-            <div className="hidden items-center gap-1.5 rounded-full border border-[var(--ws-border)] bg-[var(--ws-tile)] px-2 py-0.5 text-[9.5px] sm:inline-flex">
+            <div className="ff-chart-stats">
               <span className="text-[var(--ws-text-muted)]">
                 {stats.minLabel}: <strong className="telemetry-value text-[var(--ws-text-secondary)]">{stats.min}</strong>
               </span>
@@ -132,7 +130,7 @@ export function MetricChartCard({
         <div
           style={areaWrapperStyle}
           className={`ws-tile flex flex-col items-center justify-center gap-1 px-4 text-center ${
-            fillHeight ? 'min-h-[120px] flex-1' : ''
+            fillHeight ? 'min-h-0 flex-1' : ''
           }`}
         >
           <p className="text-[11px] font-medium text-[var(--ws-text-secondary)]">{emptyMessage}</p>
@@ -142,35 +140,17 @@ export function MetricChartCard({
         </div>
       ) : (
         <div className={areaWrapperClass} style={areaWrapperStyle} dir="ltr">
-          <ResponsiveContainer width="100%" height={fillHeight ? '100%' : height} minWidth={180}>
+          <ResponsiveContainer width="100%" height={fillHeight ? '100%' : height} minWidth={0}>
             <AreaChart data={data} margin={{ top: 6, right: 6, left: -16, bottom: 0 }}>
               <defs>
                 {series.map((s, idx) => {
                   const gradId = `ws-area-${uid}-${idx}`;
-                  const patId = `ws-hatch-${uid}-${idx}`;
                   return (
                     <g key={s.key}>
                       <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stopColor={s.color} stopOpacity={idx === 0 ? 0.34 : 0.18} />
                         <stop offset="100%" stopColor={s.color} stopOpacity={0.02} />
                       </linearGradient>
-                      <pattern
-                        id={patId}
-                        width="6"
-                        height="6"
-                        patternTransform="rotate(45 0 0)"
-                        patternUnits="userSpaceOnUse"
-                      >
-                        <line
-                          x1="0"
-                          y1="0"
-                          x2="0"
-                          y2="6"
-                          stroke={s.color}
-                          strokeOpacity={idx === 0 ? 0.28 : 0.14}
-                          strokeWidth="1.5"
-                        />
-                      </pattern>
                     </g>
                   );
                 })}
@@ -215,8 +195,8 @@ export function MetricChartCard({
                   stroke={s.color}
                   strokeWidth={s.dashed ? 1.8 : 2.2}
                   strokeDasharray={s.dashed ? '4 4' : undefined}
-                  fill={idx === 0 ? `url(#ws-hatch-${uid}-${idx})` : `url(#ws-area-${uid}-${idx})`}
-                  connectNulls
+                  fill={`url(#ws-area-${uid}-${idx})`}
+                  connectNulls={false}
                   isAnimationActive={false}
                 />
               ))}
@@ -225,25 +205,6 @@ export function MetricChartCard({
         </div>
       )}
 
-      {showScrubber && (
-        <div
-          className="mt-2 flex shrink-0 items-center gap-2 rounded-full border border-[var(--ws-border)] bg-[var(--ws-tile)] px-2.5 py-1"
-          aria-hidden="true"
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--ws-accent-bright)]" />
-          <div className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--ws-grid-line)]">
-            <div
-              className="h-full rounded-full"
-              style={{
-                width: hasNumericPoint ? '78%' : '18%',
-                background: 'linear-gradient(90deg, var(--ws-accent), var(--ws-accent-bright))',
-                boxShadow: 'var(--ws-accent-glow)',
-              }}
-            />
-          </div>
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--ws-text-muted)]" />
-        </div>
-      )}
     </section>
   );
 }

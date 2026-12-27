@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState,useEffect } from 'react';
 import {
   Activity,
   Bell,
@@ -72,6 +72,8 @@ export function SystemPage({
   onClearRecentAlerts,
 }: SystemPageProps) {
   const { t } = useI18n();
+  const [target,setTarget]=useState(settings.ping_target);
+  useEffect(()=>setTarget(settings.ping_target),[settings.ping_target]);
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [jsonBuffer, setJsonBuffer] = useState('');
@@ -116,10 +118,18 @@ export function SystemPage({
     }
   };
 
+  const [preview,setPreview]=useState<NotchProfile>();
+  useEffect(()=>setPreview(undefined),[jsonBuffer]);
   const handleImport = async () => {
     if (!jsonBuffer.trim()) return;
     try {
+      if(!preview){
+        const candidate=JSON.parse(jsonBuffer)?.profile as NotchProfile;
+        if(!candidate||typeof candidate.name!=='string'||typeof candidate.position!=='string'||!Array.isArray(candidate.layout?.widgets))throw new Error(t.profiles.invalidJson);
+        setPreview(candidate);setFeedback(null);return;
+      }
       await onImportJson(jsonBuffer);
+      setPreview(undefined);
       setFeedback({ kind: 'ok', text: t.profiles.importSuccess });
     } catch (err) {
       setFeedback({
@@ -285,11 +295,12 @@ export function SystemPage({
                 className="studio-control inline-flex min-h-[26px] items-center gap-1 px-2 text-[10px] font-semibold text-[var(--ws-accent-bright)] disabled:opacity-40"
               >
                 <Upload size={11} />
-                {t.profiles.importBtn}
+                {preview?(settings.language==='fa'?'تأیید ورود':'Confirm import'):t.profiles.importBtn}
               </button>
             </div>
           }
         >
+          {preview&&<p role="status" className="text-xs">{preview.name} · {preview.position} · {preview.layout.widgets.map(w=>String(w.widget_type)).join(' / ')} · {settings.language==='fa'?'ذخیره به عنوان نمایهٔ جدید':'Save as a new profile'}</p>}
           <textarea
             dir="ltr"
             rows={4}
@@ -609,11 +620,12 @@ export function SystemPage({
               <input
                 type="text"
                 dir="ltr"
-                value={settings.ping_target}
-                onChange={(e) => onPatch({ ping_target: e.target.value })}
+                value={target} aria-label={settings.language==="fa"?"مقصد":"Probe target"}
+                onChange={e=>setTarget(e.target.value)}
                 className="studio-control telemetry-value min-h-[30px] w-full px-2 text-[10.5px]"
                 placeholder="1.1.1.1:443"
               />
+              <button type="button" className="nf-action" disabled={!target.trim()||target.trim()===settings.ping_target} onClick={()=>onPatch({ping_target:target.trim()})}>{settings.language==="fa"?"اعمال مقصد":"Apply target"}</button>
             </div>
           </div>
 
