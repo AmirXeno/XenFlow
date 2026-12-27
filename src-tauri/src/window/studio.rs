@@ -117,7 +117,7 @@ fn open_studio_now(app: &AppHandle, tab: Option<&str>) -> Result<(), String> {
 
     let (win_theme, bg_color) = theme_to_window_props(mode);
     let win = WebviewWindowBuilder::new(app, STUDIO_LABEL, WebviewUrl::App(url_path.into()))
-        .title("FatFlow Studio")
+        .title("XenFlow Studio")
         .inner_size(1280.0, 760.0)
         .min_inner_size(960.0, 620.0)
         .center()

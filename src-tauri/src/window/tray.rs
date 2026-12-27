@@ -25,7 +25,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
     let reset_pos = MenuItemBuilder::with_id("reset_position", "Reset Position")
         .build(app)
         .map_err(|e| e.to_string())?;
-    let quit = MenuItemBuilder::with_id("quit", "Quit FatFlow")
+    let quit = MenuItemBuilder::with_id("quit", "Quit XenFlow")
         .build(app)
         .map_err(|e| e.to_string())?;
 
@@ -43,7 +43,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     let mut builder = TrayIconBuilder::with_id("notchflow-personal-tray")
-        .tooltip("FatFlow — Hardware Monitor")
+        .tooltip("XenFlow — Hardware Monitor")
         .menu(&menu)
         .on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()));
 

@@ -92,7 +92,7 @@ impl AlertEvaluator {
                 AlertSeverity::Critical => "Critical",
             };
             let unit = rule.metric.unit();
-            let title = format!("FatFlow {sev_label}: {}", rule.metric.label());
+            let title = format!("XenFlow {sev_label}: {}", rule.metric.label());
             let message = if rule.metric.is_lower_worse() {
                 format!(
                     "{} dropped to {:.1}{unit} (threshold {:.1}{unit}).",

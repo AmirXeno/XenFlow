@@ -539,7 +539,7 @@
 }
 
 
-/* FatFlow Studio */
+/* XenFlow Studio */
 [data-testid="analytics-summary"] .ws-tile {
   min-width:0;
   background:color-mix(in srgb,var(--ws-card) 94%,var(--ws-text-primary));

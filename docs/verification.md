@@ -1,4 +1,4 @@
-# FatFlow 1.4.1 verification
+# XenFlow 1.4.2 verification
 
 The production browser fixture checks the four summary tiles, chart controls, chart area, sensor headings and five sensor rows against their card bounds at 960, 1024, 1100, 1280 and 1440 CSS pixels in English and Persian. Both language runs passed, including selecting CPU at each width. Vitest passed all 60 tests. The installer remains unsigned. The older checks and hashes below apply to the previous version.
 

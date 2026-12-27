@@ -1,14 +1,14 @@
-# FatFlow 1.4.1
+# XenFlow 1.4.2
 
 A Windows hardware monitor based on [Prot0nX/NotchFlow 1.3.0](https://github.com/Prot0nX/NotchFlow/tree/b634d1d0e3e55c545fa13960f166f171b1570592). This local x64 candidate has its own identity and data directory. Standard mode works without administrator access. The optional privileged monitor is disabled in this unsigned package.
 
 [فارسی](README.fa.md) · [Verification](docs/verification.md) · [Install, migrate and recover](docs/operations.md) · [Source conventions](AGENTS.md)
 
-## Studio changes in 1.4.1
+## Studio
 
 The four summary tiles share a neutral background. The active chart metric is underlined, the time series uses a soft fill, and missing samples break the line. The decorative slider has been removed. The live sensor table keeps its column headings visible and uses continuous meters.
 
-FatFlow keeps the executable name and storage identifiers from NotchFlow Personal 1.4.0 to retain preferences. Quit that build before starting FatFlow. Both can coexist with the original upstream NotchFlow installation.
+XenFlow keeps the executable name and storage identifiers from NotchFlow Personal 1.4.0 to retain preferences. Quit any earlier personal build before starting XenFlow. Both can coexist with the original upstream NotchFlow installation.
 
 ## Daily use
 

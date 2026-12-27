@@ -1,6 +1,6 @@
 [package]
 name = "notchflow-personal"
-version = "1.4.1"
+version = "1.4.2"
 description = "Windows Real-Time Hardware Monitor & Customizable Dynamic Notch"
 authors = ["NotchFlow Contributors"]
 edition = "2021"

@@ -1,8 +1,8 @@
 import type { TranslationDict } from './en';
 
 export const fa: TranslationDict = {
-  appName: 'FatFlow',
-  studioTitle: 'استودیو FatFlow',
+  appName: 'XenFlow',
+  studioTitle: 'استودیو XenFlow',
   demoBadge: 'دمو',
   na: 'N/A',
   loading: 'در حال دریافت داده‌های سخت‌افزار…',
@@ -135,7 +135,7 @@ export const fa: TranslationDict = {
     lockPosition: 'قفل موقعیت ناچ',
     resetPosition: 'بازنشانی موقعیت',
     persistNetworkBlocks: 'حفظ مسدودیت شبکه پس از خروج',
-    persistNetworkBlocksDesc: 'در صورت غیرفعال بودن، برنامه‌هایی که از طریق پاپ‌اور DN/UP قطع شده‌اند با خروج از FatFlow به‌طور خودکار آزاد می‌شوند.',
+    persistNetworkBlocksDesc: 'در صورت غیرفعال بودن، برنامه‌هایی که از طریق پاپ‌اور DN/UP قطع شده‌اند با خروج از XenFlow به‌طور خودکار آزاد می‌شوند.',
     theme: 'پوسته',
     themeDark: 'تیره',
     themeLight: 'روشن',
@@ -222,7 +222,7 @@ export const fa: TranslationDict = {
     bottom_right: 'پایین راست',
   },
   analytics: {
-    title: 'تحلیل و تاریخچه FatFlow',
+    title: 'تحلیل و تاریخچه XenFlow',
     subtitle: 'پایش بلادرنگ و نمودارهای تاریخی سخت‌افزار',
     live: 'زنده',
     paused: 'متوقف',
@@ -371,7 +371,7 @@ export const fa: TranslationDict = {
     saveBtn: 'ذخیره پروفایل',
     ioTitle: 'ورودی / خروجی JSON',
     copyJson: 'کپی JSON',
-    importPlaceholder: 'متن JSON پروفایل FatFlow را اینجا جایگذاری کنید…',
+    importPlaceholder: 'متن JSON پروفایل XenFlow را اینجا جایگذاری کنید…',
     importBtn: 'وارد کردن JSON',
     importSuccess: 'پروفایل با موفقیت وارد شد.',
     copied: 'متن JSON کپی شد.',

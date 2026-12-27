@@ -8,7 +8,7 @@ document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorBoundary title="FatFlow">
+    <ErrorBoundary title="XenFlow">
       <NotchApp />
     </ErrorBoundary>
   </StrictMode>,

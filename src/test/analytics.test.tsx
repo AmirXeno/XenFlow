@@ -85,7 +85,7 @@ describe('AnalyticsApp', () => {
     fireEvent.click(screen.getByRole('button', { name: 'فارسی' }));
     expect(document.documentElement.dir).toBe('rtl');
     expect(document.documentElement.lang).toBe('fa');
-    expect(screen.getByText('تحلیل و تاریخچه FatFlow')).toBeInTheDocument();
+    expect(screen.getByText('تحلیل و تاریخچه XenFlow')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '۲۴ ساعت' })).toBeInTheDocument();
   });
 });

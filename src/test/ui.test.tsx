@@ -185,6 +185,6 @@ describe('StudioApp bilingual RTL switching', () => {
     fireEvent.click(faBtn);
     expect(document.documentElement.dir).toBe('rtl');
     expect(document.documentElement.lang).toBe('fa');
-    expect(screen.getByText('استودیو FatFlow')).toBeInTheDocument();
+    expect(screen.getByText('استودیو XenFlow')).toBeInTheDocument();
   });
 });

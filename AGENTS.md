@@ -1,4 +1,4 @@
-# FatFlow
+# XenFlow
 
 ## Scope and sources
 
@@ -14,6 +14,6 @@ This is an independent Windows x64 derivative of Prot0nX/NotchFlow, starting at 
 
 ## Verification
 
-Run the locked builds, type check, Vitest, Clippy and Rust tests from [README](README.md). Run long Windows tests sequentially because Windows locks the test executable. Use `scripts/preview.cjs` after the production build for English and Persian fixture checks. See [verification](docs/verification.md) for what still requires Windows. Smoke checks use `--smoke-test` with no existing FatFlow process. The upstream edition may remain open.
+Run the locked builds, type check, Vitest, Clippy and Rust tests from [README](README.md). Run long Windows tests sequentially because Windows locks the test executable. Use `scripts/preview.cjs` after the production build for English and Persian fixture checks. See [verification](docs/verification.md) for what still requires Windows. Smoke checks use `--smoke-test` with no existing XenFlow process. The upstream edition may remain open.
 
 Before handoff, check `git diff --check` and both manifests, regenerate the local release and hashes when code changes, and document native limitations separately from passing mocks. Rehearse installation, privileged diagnostics and destructive maintenance only in a dedicated Windows profile or VM. Keep generated output in ignored folders. Do not publish or install over the original.
