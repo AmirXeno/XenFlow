@@ -1,4 +1,4 @@
-# XenFlow 1.4.2
+# XenFlow 1.5.0
 
 A Windows hardware monitor based on [Prot0nX/NotchFlow 1.3.0](https://github.com/Prot0nX/NotchFlow/tree/b634d1d0e3e55c545fa13960f166f171b1570592). This Windows x64 build has its own identity and data directory. Standard mode works without administrator access. The optional privileged monitor is disabled in this unsigned package.
 
@@ -8,13 +8,13 @@ A Windows hardware monitor based on [Prot0nX/NotchFlow 1.3.0](https://github.com
 
 [Latest Windows release](https://github.com/AmirXeno/XenFlow/releases/latest) · [Release workflow](.github/workflows/release.yml)
 
-Choose the x64 installer for shortcuts or extract the portable ZIP and run `notchflow-personal.exe`. Check the downloaded file against `SHA256SUMS.txt`. Both packages are unsigned. See the [runbook](docs/operations.md#publishing-a-release) for release and recovery steps.
+Choose the x64 installer for shortcuts or extract the portable ZIP and run `xenflow.exe`. Check the downloaded file against `SHA256SUMS.txt`. Both packages are unsigned. See the [runbook](docs/operations.md#publishing-a-release) for release and recovery steps.
 
 ## Studio
 
 The four summary tiles share a neutral background. The active chart metric is underlined, the time series uses a soft fill, and missing samples break the line. The decorative slider has been removed. The live sensor table keeps its column headings visible and uses continuous meters.
 
-XenFlow keeps the executable name and storage identifiers from NotchFlow Personal 1.4.0 to retain preferences. Quit any earlier personal build before starting XenFlow. Both can coexist with the original upstream NotchFlow installation.
+Upgrading from 1.4.x? Quit the previous build and follow the [data migration steps](docs/operations.md#upgrading-from-14x) before first launch.
 
 ## Daily use
 
@@ -59,7 +59,7 @@ cargo clippy --locked --manifest-path monitor/Cargo.toml --all-targets -- -D war
 npm run tauri:dev
 ```
 
-After exiting dev mode, `npm run tauri:build -- --ci` creates `src-tauri/target/release/notchflow-personal.exe` and the per-user installer under `src-tauri/target/release/bundle/nsis`. The helper is an independent Rust crate. Do not copy it beside the unsigned application. The local browser preview uses fixture data. See [verification](docs/verification.md) for reproduction and limits.
+After exiting dev mode, `npm run tauri:build -- --ci` creates `src-tauri/target/release/xenflow.exe` and the per-user installer under `src-tauri/target/release/bundle/nsis`. The helper is an independent Rust crate. Do not copy it beside the unsigned application. The local browser preview uses fixture data. See [verification](docs/verification.md) for reproduction and limits.
 
 ## Source map
 

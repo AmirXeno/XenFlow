@@ -195,7 +195,7 @@ mod windows_impl {
     use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-    const SESSION_NAME: &str = if cfg!(debug_assertions) { "NFPersonalDevFPS" } else { "NFPersonalFPS" };
+    const SESSION_NAME: &str = if cfg!(debug_assertions) { "XenFlowDevFPS" } else { "XenFlowFPS" };
 
     // Microsoft-Windows-DXGI {CA11C036-0102-4A2D-A6AD-F03CFED5D3C9}
     const DXGI_PROVIDER: GUID = GUID::from_u128(0xca11c036_0102_4a2d_a6ad_f03cfed5d3c9);
@@ -390,7 +390,7 @@ mod windows_impl {
             });
             let worker_state = Arc::clone(&state);
             let worker = thread::Builder::new()
-                .name("notchflow-fps-etw".into())
+                .name("xenflow-fps-etw".into())
                 .spawn(move || run_etw_consumer(worker_state))
                 .map_err(|e| format!("spawn ETW thread: {e}"))?;
 

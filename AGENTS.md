@@ -2,7 +2,7 @@
 
 ## Scope and sources
 
-This is an independent Windows x64 derivative of Prot0nX/NotchFlow, starting at `b634d1d`. Keep LICENSE and NOTICE.md. The personal application ID is `dev.amir.notchflow.personal`. Preserve the upstream install and never run migration tests on a real user database.
+This is an independent Windows x64 derivative of Prot0nX/NotchFlow, starting at `b634d1d`. Keep LICENSE and NOTICE.md. The application ID is `dev.amir.xenflow`. Keep application data separate from the install directory. Test migrations on fixtures only.
 
 - Use `src-tauri/src/sensors/types.rs` and `src/types/index.ts` as the IPC contract. Change both and their fixtures together. Rust owns selection, monotonic rate calculations and timeouts. Avoid substituting GPU 0, the first drive or busiest adapter when an explicit choice disappears.
 - Preserve the nonfocusable, transparent notch, inverse fillets, user colors, edge placement, full logical-processor count and interactive motherboard. Change shared components before adding skin-specific logic. The English and Persian views share the same actions. Isolate units and device names from surrounding RTL text.

@@ -42,7 +42,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-    let mut builder = TrayIconBuilder::with_id("notchflow-personal-tray")
+    let mut builder = TrayIconBuilder::with_id("xenflow-tray")
         .tooltip("XenFlow — Hardware Monitor")
         .menu(&menu)
         .on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()));

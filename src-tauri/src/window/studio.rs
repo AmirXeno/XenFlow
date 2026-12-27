@@ -24,7 +24,7 @@ pub fn open_studio_tab(app: &AppHandle, tab: Option<&str>) -> Result<(), String>
     let handle = app.clone();
     let target_tab = tab.map(|t| t.to_string());
     std::thread::Builder::new()
-        .name("notchflow-open-studio".into())
+        .name("xenflow-open-studio".into())
         .spawn(move || {
             let app = handle.clone();
             let _ = handle.run_on_main_thread(move || {

@@ -1,7 +1,7 @@
 # Read-only Windows process-tree sample. Run editions separately on the same workload.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('notchflow','notchflow-personal')][string]$Edition,
+    [ValidateSet('xenflow')][string]$Edition = 'xenflow',
     [ValidateRange(1,3600)][int]$Seconds = 300,
     [ValidateRange(1,20)][int]$Runs = 3,
     [ValidateRange(0,600)][int]$Warmup = 60,
@@ -13,7 +13,7 @@ if ($root.Count -ne 1) { throw 'Start exactly one instance of the selected editi
 $rootId = $root[0].Id
 $startTicks = $root[0].StartTime.Ticks
 $logical = [Environment]::ProcessorCount
-function Get-NotchFlowTreeSample {
+function Get-XenFlowTreeSample {
     $rootProcess = Get-Process -Id $rootId
     if ($rootProcess.StartTime.Ticks -ne $startTicks) { throw 'Root process changed.' }
     $rows = Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CreationDate,UserModeTime,KernelModeTime,PrivatePageCount
@@ -38,7 +38,7 @@ function Get-NotchFlowTreeSample {
     if ($times.Count -eq 0) { throw 'No readable process counters.' }
     [pscustomobject]@{ Times = $times; MiB = $memory / 1MB }
 }
-function Get-NotchFlowMedian([double[]]$Values) {
+function Get-XenFlowMedian([double[]]$Values) {
     $ordered = @($Values | Sort-Object)
     $middle = [int][Math]::Floor($ordered.Count / 2)
     if ($ordered.Count % 2 -eq 1) { return $ordered[$middle] }
@@ -46,14 +46,14 @@ function Get-NotchFlowMedian([double[]]$Values) {
 }
 Start-Sleep -Seconds $Warmup
 for ($run = 1; $run -le $Runs; $run++) {
-    $prev = Get-NotchFlowTreeSample
+    $prev = Get-XenFlowTreeSample
     $t = [Diagnostics.Stopwatch]::StartNew()
     $cpu = 0.0
     $mem = [Collections.Generic.List[double]]::new()
     $changes = 0
     do {
         Start-Sleep -Seconds 1
-        $now = Get-NotchFlowTreeSample
+        $now = Get-XenFlowTreeSample
         $mem.Add($now.MiB)
         foreach ($key in $now.Times.Keys) {
             if ($prev.Times.ContainsKey($key)) { $cpu += [Math]::Max(0, $now.Times[$key]-$prev.Times[$key]) }
@@ -72,7 +72,7 @@ for ($run = 1; $run -le $Runs; $run++) {
         ElapsedSeconds = [Math]::Round($t.Elapsed.TotalSeconds,2)
         Samples = $mem.Count
         CpuPercent = [Math]::Round(100 * $cpu / ($t.Elapsed.TotalSeconds * $logical),4)
-        MedianPrivateMiB = [Math]::Round((Get-NotchFlowMedian $mem.ToArray()),2)
+        MedianPrivateMiB = [Math]::Round((Get-XenFlowMedian $mem.ToArray()),2)
         ProcessChanges = $changes
     }
 }

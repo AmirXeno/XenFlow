@@ -28,14 +28,13 @@ const PROTECTED_NETWORK_PROCESS_NAMES: &[&str] = &[
     "dwm.exe",
     "winlogon.exe",
     "fontdrvhost.exe",
-    "notchflow.exe",
-    "notchflow-personal.exe",
-    "notchflow-monitor.exe",
+    "xenflow.exe",
+    "xenflow-monitor.exe",
 ];
 
 const MIN_RATE_ELAPSED_SECS: f64 = 0.15;
-const RULE_PREFIX_OUT: &str = "NotchFlowPersonal_Block_Out_";
-const RULE_PREFIX_IN: &str = "NotchFlowPersonal_Block_In_";
+const RULE_PREFIX_OUT: &str = "XenFlow_Block_Out_";
+const RULE_PREFIX_IN: &str = "XenFlow_Block_In_";
 
 // ===== TYPES / ENUMS / INTERFACES =====
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -105,7 +104,7 @@ pub struct NetworkProcessManager {
     db: Arc<Database>,
     elevated: bool,
     cache: Mutex<Option<(Instant, NetworkProcessSnapshot)>>,
-    pub monitor: Mutex<notchflow_monitor::Client>,
+    pub monitor: Mutex<xenflow_monitor::Client>,
     app_totals: Mutex<HashMap<String, AppTrafficAccum>>,
     last_sample_time: Mutex<Option<Instant>>,
     blocked_apps: Mutex<HashMap<String, BlockedNetworkApp>>,
@@ -1356,7 +1355,7 @@ mod tests {
         assert!(is_network_protected_process(
             &[888],
             self_pid,
-            "NotchFlow.exe"
+            "XenFlow.exe"
         ));
         assert!(!is_network_protected_process(
             &[888],

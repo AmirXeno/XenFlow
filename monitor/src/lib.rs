@@ -15,14 +15,14 @@ use windows_sys::Win32::{
     UI::Shell::*,
 };
 const APPROVED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/approved-monitor"));
-pub const MAGIC: &[u8; 8] = b"NFP140v1";
+pub const MAGIC: &[u8; 8] = b"XEN150v1";
 const MAX: usize = 24 + 4096 * 20;
 type Bytes = HashMap<u32, (u64, u64)>;
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 fn name(pid: u32) -> Vec<u16> {
-    wide(&format!(r"\\.\pipe\NotchFlowPersonal-v1-{pid}"))
+    wide(&format!(r"\\.\pipe\XenFlow-v1-{pid}"))
 }
 fn trusted(path: &Path) -> bool {
     let path = wide(&path.to_string_lossy());
@@ -60,10 +60,10 @@ fn binaries() -> Option<(PathBuf, PathBuf)> {
         }
         let path = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
         windows_sys::Win32::System::Com::CoTaskMemFree(ptr.cast());
-        PathBuf::from(path).join("NotchFlow Personal")
+        PathBuf::from(path).join("XenFlow")
     };
-    let app = base.join("notchflow-personal.exe");
-    let monitor = base.join("notchflow-monitor.exe");
+    let app = base.join("xenflow.exe");
+    let monitor = base.join("xenflow-monitor.exe");
     if !trusted(&app) || !trusted(&monitor) {
         return None;
     }

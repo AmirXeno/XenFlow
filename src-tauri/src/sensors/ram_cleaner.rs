@@ -402,7 +402,7 @@ mod tests {
         let self_pid = 4242;
         assert!(is_protected_process(0, self_pid, "Idle"));
         assert!(is_protected_process(4, self_pid, "System"));
-        assert!(is_protected_process(self_pid, self_pid, "notchflow.exe"));
+        assert!(is_protected_process(self_pid, self_pid, "xenflow.exe"));
         assert!(is_protected_process(100, self_pid, "CSRSS.EXE"));
         assert!(is_protected_process(101, self_pid, "lsass.exe"));
         assert!(is_protected_process(102, self_pid, "dwm.exe"));

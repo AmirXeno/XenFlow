@@ -89,4 +89,4 @@ jobs:
           sha256sum --check --strict SHA256SUMS.txt
           gh release create "$TAG" "XenFlow_${TAG#v}_x64-setup.exe" "XenFlow-${TAG#v}-x64-portable.zip" SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "XenFlow $TAG" --latest --generate-notes \
-            --notes "Windows 10/11 x64. Choose the per-user installer or extract the portable ZIP and run notchflow-personal.exe. Quit earlier personal builds first. Requires WebView2. Both builds are unsigned and exclude the privileged monitoring helper. Check your download against SHA256SUMS.txt."
+            --notes "Windows 10/11 x64. Choose the per-user installer or extract the portable ZIP and run xenflow.exe. Upgrading from 1.4.x? Follow the [migration steps](https://github.com/AmirXeno/XenFlow/blob/main/docs/operations.md#upgrading-from-14x) before first launch. Requires WebView2. Both builds are unsigned and exclude the privileged monitoring helper. Check your download against SHA256SUMS.txt."

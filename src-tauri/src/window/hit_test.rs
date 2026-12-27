@@ -131,7 +131,7 @@ fn get_cursor_pos() -> Option<(i32, i32)> {
 #[cfg(windows)]
 pub fn start_poller(app: AppHandle) {
     std::thread::Builder::new()
-        .name("notchflow-hittest".into())
+        .name("xenflow-hittest".into())
         .spawn(move || {
             let mut ignoring: Option<bool> = None;
             let mut last_hover: Option<bool> = None;

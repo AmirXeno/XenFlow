@@ -92,7 +92,7 @@ fn main() {
         Ok(d) => Arc::new(d),
         Err(err) => {
             logging::error("main", "Failed to open SQLite database", &err);
-            panic!("Unable to initialize NotchFlow database: {err}");
+            panic!("Unable to initialize XenFlow database: {err}");
         }
     };
 
@@ -172,7 +172,7 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             net_processes.init_blocked_apps(initial_settings.persist_network_blocks);
-            logging::info("main", "NotchFlow starting up");
+            logging::info("main", "XenFlow starting up");
 
             if let Err(err) = window::tray::setup_tray(&handle) {
                 logging::warn("tray", "Failed to create system tray", Some(&err));
@@ -219,7 +219,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building NotchFlow")
+        .expect("error while building XenFlow")
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
                 let state = app_handle.state::<AppState>();

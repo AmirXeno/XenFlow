@@ -16,7 +16,7 @@ use windows::Win32::System::Diagnostics::Etw::{
 };
 const WNODE_FLAG_TRACED_GUID: u32 = 0x0002_0000;
 const TRACE_LEVEL_INFORMATION: u8 = 4;
-const ETW_SESSION_NAME: &str = "NotchFlowPersonalNetTrace";
+const ETW_SESSION_NAME: &str = "XenFlowNetTrace";
 
 // Microsoft-Windows-Kernel-Network: {7dd42a49-5329-4832-8dfd-43d979153a88}
 const KERNEL_NETWORK_GUID: GUID = GUID::from_u128(0x7dd42a49_5329_4832_8dfd_43d979153a88);
@@ -144,7 +144,7 @@ pub fn start_etw_collector(counters: Counts, active: Arc<AtomicBool>) -> Option<
     let active_flag = Arc::clone(&active);
 
     std::thread::Builder::new()
-        .name("notchflow-net-etw".into())
+        .name("xenflow-net-etw".into())
         .spawn(move || {
             let mut logger_name = to_wide_null(ETW_SESSION_NAME);
             let mut logfile = EVENT_TRACE_LOGFILEW {

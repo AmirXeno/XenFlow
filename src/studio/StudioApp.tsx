@@ -484,7 +484,7 @@ export function StudioApp() {
       current_value: 83,
       threshold: 80,
       unit: '°C',
-      title: 'NotchFlow Warning: Test Alert',
+      title: 'XenFlow Warning: Test Alert',
       message: 'Alert pipeline verified.',
       temp_expand_notch: true,
       duration_secs: 6,

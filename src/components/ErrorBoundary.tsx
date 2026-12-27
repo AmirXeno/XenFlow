@@ -17,7 +17,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('NotchFlow UI error:', error, info.componentStack);
+    console.error('XenFlow UI error:', error, info.componentStack);
   }
 
   render() {
@@ -27,7 +27,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           role="alert"
           className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#0d0d12] p-6 text-center text-[#f4f4f6]"
         >
-          <h1 className="text-base font-semibold">{this.props.title ?? 'NotchFlow'}</h1>
+          <h1 className="text-base font-semibold">{this.props.title ?? 'XenFlow'}</h1>
           <p className="max-w-md text-xs text-zinc-400">{this.state.error.message}</p>
           <button
             type="button"

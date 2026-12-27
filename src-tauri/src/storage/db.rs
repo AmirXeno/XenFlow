@@ -187,11 +187,11 @@ CREATE TABLE IF NOT EXISTS network_blocked_apps (
 pub fn default_db_path() -> PathBuf {
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
     base.join(if cfg!(debug_assertions) {
-        "NotchFlowPersonalDev"
+        "XenFlowDataDev"
     } else {
-        "NotchFlowPersonal"
+        "XenFlowData"
     })
-    .join("notchflow.db")
+    .join("xenflow.db")
 }
 
 impl Database {
@@ -211,7 +211,7 @@ impl Database {
                 )
                 .map_err(|e| e.to_string())?;
             if version > 5 {
-                return Err("This database requires a newer NotchFlow Personal build".into());
+                return Err("This database requires a newer XenFlow build".into());
             }
             if version < 5 {
                 let backup = path.with_extension(format!(
@@ -297,7 +297,7 @@ impl Database {
             }
         }
 
-        // Migration v4: persist NotchFlow-managed network firewall block records.
+        // Migration v4: persist XenFlow-managed network firewall block records.
         conn.execute_batch(SCHEMA_VERSION_4)
             .map_err(|e| format!("Schema migration v4 failed: {e}"))?;
         conn.execute(
@@ -1021,7 +1021,7 @@ mod tests {
     #[test]
     fn reopening_file_db_is_idempotent_and_preserves_settings() {
         let path = std::env::temp_dir().join(format!(
-            "notchflow-idempotency-{}.db",
+            "xenflow-idempotency-{}.db",
             chrono::Utc::now().timestamp_nanos_opt().unwrap_or(1)
         ));
         {

@@ -239,7 +239,7 @@ pub async fn set_network_monitor(
 }
 #[tauri::command]
 pub fn network_monitor_available() -> bool {
-    notchflow_monitor::available()
+    xenflow_monitor::available()
 }
 
 #[tauri::command]
@@ -547,7 +547,7 @@ pub async fn trigger_test_alert(
         current_value: 83.0,
         threshold: 80.0,
         unit: "°C".into(),
-        title: "NotchFlow Warning: Test Alert".into(),
+        title: "XenFlow Warning: Test Alert".into(),
         message: "Alert pipeline verified — notch expanded temporarily.".into(),
         temp_expand_notch: true,
         duration_secs: 6,

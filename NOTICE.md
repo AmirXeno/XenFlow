@@ -1,5 +1,7 @@
 # Third-Party Notices and Attribution
 
+XenFlow is derived from [NotchFlow](https://github.com/Prot0nX/NotchFlow). The original license and notices are retained below.
+
 **NotchFlow** is an independent Windows hardware monitoring desktop application licensed under the MIT License.
 
 ---

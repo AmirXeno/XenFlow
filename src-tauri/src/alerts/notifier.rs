@@ -13,7 +13,7 @@ pub fn dispatch(event: &AlertEvent, play_sound: bool, windows_toast: bool) {
         let title = event.title.clone();
         let body = event.message.clone();
         std::thread::Builder::new()
-            .name("notchflow-toast".into())
+            .name("xenflow-toast".into())
             .spawn(move || {
                 send_windows_toast(&title, &body);
             })
@@ -51,7 +51,7 @@ $b = [System.Security.SecurityElement]::Escape($env:NF_TOAST_BODY)
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
 $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$b</text></binding></visual></toast>")
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('NotchFlow Personal').Show($toast)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('XenFlow').Show($toast)
 "#;
 
     let _ = Command::new("powershell.exe")

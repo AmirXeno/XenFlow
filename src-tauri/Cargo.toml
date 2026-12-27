@@ -1,8 +1,8 @@
 [package]
-name = "notchflow-personal"
-version = "1.4.2"
+name = "xenflow"
+version = "1.5.0"
 description = "Windows Real-Time Hardware Monitor & Customizable Dynamic Notch"
-authors = ["NotchFlow Contributors"]
+authors = ["XenFlow Contributors"]
 edition = "2021"
 license = "MIT"
 
@@ -10,7 +10,7 @@ license = "MIT"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-notchflow-monitor = { path = "../monitor" }
+xenflow-monitor = { path = "../monitor" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }

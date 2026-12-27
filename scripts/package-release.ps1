@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
 $release = 'src-tauri/target/release'
-$exe = Get-Item "$release/notchflow-personal.exe"
+$exe = Get-Item "$release/xenflow.exe"
 $setup = Get-Item "$release/bundle/nsis/XenFlow_${version}_x64-setup.exe"
 if ($exe.VersionInfo.ProductName -ne 'XenFlow' -or $exe.VersionInfo.ProductVersion -ne $version) {
     throw 'Build XenFlow for the current version before packaging.'

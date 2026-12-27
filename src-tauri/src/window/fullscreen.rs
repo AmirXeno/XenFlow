@@ -197,7 +197,7 @@ fn read_foreground_state(app: &AppHandle) -> FullscreenReading {
 #[cfg(windows)]
 pub fn start_watcher(app: AppHandle) {
     std::thread::Builder::new()
-        .name("notchflow-fullscreen".into())
+        .name("xenflow-fullscreen".into())
         .spawn(move || loop {
             std::thread::sleep(POLL_INTERVAL);
             match read_foreground_state(&app) {

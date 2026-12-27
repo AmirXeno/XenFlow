@@ -1,5 +1,12 @@
 # Running and recovering XenFlow
 
+## Upgrading from 1.4.x
+
+1. While the previous build is open, remove any temporary application firewall blocks using that build. Disable its startup toggle. Quit the old tray app and monitor.
+2. Before launching 1.5, open `%LOCALAPPDATA%` in Explorer. Rename the **NotchFlowPersonal** data folder to **XenFlowData**. If the destination already exists, stop and check which profile you intend to use. Never merge two SQLite directories.
+3. Inside that folder, rename `notchflow.db` to `xenflow.db`. Rename any matching `-wal`, `-shm` or `-journal` files with the same new base name. Keep the suffixes intact. Leave `studio-window.json` in place. The unrelated upstream 1.3 installation has a separate database.
+4. If you installed a previous 1.4 build, uninstall it before installing XenFlow 1.5. Start XenFlow and confirm your preferences and history. Re-enable startup in System if desired.
+
 ## First use
 
 1. Download the installer or portable ZIP and `SHA256SUMS.txt` from the [same release](https://github.com/AmirXeno/XenFlow/releases). Run `Get-FileHash -Algorithm SHA256 -LiteralPath '.\XenFlow_1.4.2_x64-setup.exe'` with your downloaded filename and compare the result to its line in the manifest before opening it. The builds are unsigned.
@@ -23,20 +30,20 @@
 
 ## Storage and rollback
 
-Release data lives in `%LOCALAPPDATA%\NotchFlowPersonal`. Debug data lives in `%LOCALAPPDATA%\NotchFlowPersonalDev`. The SQLite file is `notchflow.db`, the log is `logs\notchflow.log` and saved Studio bounds are in `studio-window.json`. The XenFlow startup entry under the current user's Run key is `NotchFlowPersonal`. WebView data uses the distinct Tauri identity. A prior personal schema is backed up as `notchflow.v<version>-<timestamp>.backup` before upgrade with SQLite VACUUM INTO. The v5 schema records adapter and GPU source identity. Older history has no attribution, so its device-specific series are suppressed.
+Release data lives in `%LOCALAPPDATA%\XenFlowData`. Debug data lives in `%LOCALAPPDATA%\XenFlowDataDev`. The SQLite file is `xenflow.db`, the log is `logs\xenflow.log` and saved Studio bounds are in `studio-window.json`. The XenFlow startup entry under the current user's Run key is `XenFlow`. WebView data uses the distinct Tauri identity. A prior personal schema is backed up as `xenflow.v<version>-<timestamp>.backup` before upgrade with SQLite VACUUM INTO. The v5 schema records adapter and GPU source identity. Older history has no attribution, so its device-specific series are suppressed.
 
-- Before changing versions, turn off startup in System and stop optional monitoring. Remove any temporary blocks from a separately authorized maintenance session. Quit **XenFlow** from its tray menu. Verify `Get-Process notchflow-personal, notchflow-monitor -ErrorAction SilentlyContinue` returns no process.
-- Copy the entire closed XenFlow directory, including any WAL and SHM files. Preserve the failed state separately. Never pair a restored database with WAL/SHM files from another state.
+- Before changing versions, turn off startup in System and stop optional monitoring. Remove any temporary blocks from a separately authorized maintenance session. Quit **XenFlow** from its tray menu. Verify `Get-Process xenflow, xenflow-monitor -ErrorAction SilentlyContinue` returns no process.
+- Copy the entire closed XenFlowData directory, including any WAL and SHM files. Preserve the failed state separately. Never pair a restored database with WAL/SHM files from another state.
 - Uninstall only XenFlow through Windows Installed Apps if installed. For a standalone trial simply stop using its executable. Relaunch the upstream edition with its own data. Do not remove the original's startup entries or traces.
-- To restore a previous personal build, use a matching backup in a fresh XenFlow directory and compatible executable. Rename a standalone SQLite backup to `notchflow.db`. Verify tray access, layout ordering, alerts, adapter selection and recent samples before enabling startup again.
+- To restore a previous personal build, use a matching backup in a fresh XenFlowData directory and compatible executable. Rename a standalone SQLite backup to `xenflow.db`. Verify tray access, layout ordering, alerts, adapter selection and recent samples before enabling startup again.
 
 ## Optional network monitor
 
 The unsigned, current-user candidate is intentionally in standard mode. Its monitor allowlist is empty. The app has no general elevation command. The source for a separate helper is under `monitor`. Running the helper directly or copying an unsigned binary beside the UI is unsupported. No service is installed.
 
-A future managed build requires a trusted signing identity, protected x64 Program Files installation, peer review and a signed installer. Build and verify the signed helper first. Only the packaging pipeline may supply that exact approved binary through `NOTCHFLOW_SIGNED_MONITOR` at UI compile time. Sign the UI as well. The runtime compares the helper with embedded bytes and checks Authenticode on both fixed paths. The current installer does not provision this protected layout. No signed helper package has been qualified.
+A future managed build requires a trusted signing identity, protected x64 Program Files installation, peer review and a signed installer. Build and verify the signed helper first. Only the packaging pipeline may supply that exact approved binary through `XENFLOW_SIGNED_MONITOR` at UI compile time. Sign the UI as well. The runtime compares the helper with embedded bytes and checks Authenticode on both fixed paths. The current installer does not provision this protected layout. No signed helper package has been qualified.
 
-The supported request is an explicit, confirmed start in Studio. The local pipe rejects remote clients, checks expected process IDs and session and uses a versioned heartbeat. The helper owns one Kernel-Network ETW trace, emits bounded PID byte deltas in memory, and accepts no process, firewall, filesystem or arbitrary provider commands. Capture stops after missing heartbeats for three seconds or after one hour. Reopening after expiry needs fresh consent. A crash can leave an ETW session. An administrator can inspect `logman query -ets` in a test environment and verify ownership of `NotchFlowPersonalNetTrace` before cleanup. Never stop an unrelated session. Test denied UAC, startup failure, peer substitution, malformed messages, trace loss, orphan cleanup and signed upgrade before distributing such a build.
+The supported request is an explicit, confirmed start in Studio. The local pipe rejects remote clients, checks expected process IDs and session and uses a versioned heartbeat. The helper owns one Kernel-Network ETW trace, emits bounded PID byte deltas in memory, and accepts no process, firewall, filesystem or arbitrary provider commands. Capture stops after missing heartbeats for three seconds or after one hour. Reopening after expiry needs fresh consent. A crash can leave an ETW session. An administrator can inspect `logman query -ets` in a test environment and verify ownership of `XenFlowNetTrace` before cleanup. Never stop an unrelated session. Test denied UAC, startup failure, peer substitution, malformed messages, trace loss, orphan cleanup and signed upgrade before distributing such a build.
 
 ## Publishing a release
 

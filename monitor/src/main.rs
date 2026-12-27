@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 mod trace;
-use notchflow_monitor::{connect, now, read, send, MAGIC};
+use xenflow_monitor::{connect, now, read, send, MAGIC};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},

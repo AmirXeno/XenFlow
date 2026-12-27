@@ -189,7 +189,7 @@ pub fn start_watchdog(app: AppHandle) {
 
     // Foreground hook thread with Win32 message pump
     std::thread::Builder::new()
-        .name("notchflow-topmost-hook".into())
+        .name("xenflow-topmost-hook".into())
         .spawn(move || {
             use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent};
             use windows::Win32::UI::WindowsAndMessaging::{
@@ -221,7 +221,7 @@ pub fn start_watchdog(app: AppHandle) {
 
     // 3-second backstop poller
     std::thread::Builder::new()
-        .name("notchflow-topmost-timer".into())
+        .name("xenflow-topmost-timer".into())
         .spawn(move || loop {
             std::thread::sleep(Duration::from_secs(3));
             check_and_fix(&app);
